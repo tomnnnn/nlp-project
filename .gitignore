@@ -17,3 +17,4 @@ models/
 
 # OS
 .DS_Store
+/quiz/nlp_project.egg-info
