@@ -61,8 +61,13 @@ def load_llm(args):
 
     # T4 / P100 (compute capability < 8) cannot run bfloat16: use float16 there
     dtype = "half" if torch.cuda.get_device_capability(0)[0] < 8 else "auto"
+    extra = {}
+    if args.text_only:  # multimodal models (e.g. Qwen3.5): no images, so the vision part needs no memory
+        extra["limit_mm_per_prompt"] = {"image": 0, "video": 0}
+    if args.quantization:  # e.g. "fp8": about half the memory, small loss in quality
+        extra["quantization"] = args.quantization
     return VLLM(args.model, temperature=0.0, max_model_len=args.max_model_len, dtype=dtype,
-                tensor_parallel_size=args.tensor_parallel, gpu_memory_utilization=args.gpu_memory)
+                tensor_parallel_size=args.tensor_parallel, gpu_memory_utilization=args.gpu_memory, **extra)
 
 
 class Retrievers:
@@ -103,6 +108,10 @@ def main():
     parser.add_argument("--tensor-parallel", type=int, default=1, help="GPUs to split the model over")
     parser.add_argument("--gpu-memory", type=float, default=0.70,
                         help="share of GPU memory vLLM may use (leave room for other processes on the GPU)")
+    parser.add_argument("--text-only", action="store_true",
+                        help="multimodal models: disable image/video input to save GPU memory")
+    parser.add_argument("--quantization", default=None,
+                        help="quantize the model when loading, e.g. fp8 (needs an L4 or newer)")
     parser.add_argument("--fake", action="store_true", help="random fake LLM, no GPU needed")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
@@ -112,6 +121,8 @@ def main():
         questions = questions[:args.limit]
     answers = [q.pop("answer") for q in questions]  # the solvers never see the answer
     model_name = "fake" if args.fake else args.model
+    if args.quantization:  # keep results of a quantized run apart from the full-precision run
+        model_name += f"-{args.quantization}"
     out = args.out or RUNS / f"eval_solver_{model_name.split('/')[-1]}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
 
