@@ -23,9 +23,16 @@ LETTERS = "ABCD"
 SYSTEM_PROMPT = ("You are an expert quiz player. Answer multiple-choice questions correctly. "
                  "Reply with the letter of the correct option only.")
 
-QUERY_PROMPT = ("Write a short search query (3 to 8 keywords) to find the Wikipedia passage that "
-                "answers this question. Use the most specific names and terms. "
-                "Reply with the query only.")
+# How the LLM should write its own search query. Keywords suit BM25 (exact word matching);
+# a natural sentence suits dense search (embedding models are trained on real questions).
+QUERY_PROMPTS = {
+    "keywords": ("Write a short search query (3 to 8 keywords) to find the Wikipedia passage that "
+                 "answers this question. Use the most specific names and terms. "
+                 "Reply with the query only."),
+    "sentence": ("Write one short, natural search sentence or question (at most 20 words) to find the "
+                 "Wikipedia passage that answers this question. Mention the most specific names and terms. "
+                 "Reply with the sentence only."),
+}
 
 
 @dataclass
@@ -54,9 +61,9 @@ def answer_messages(question: dict, context: str | None = None) -> list[dict]:
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
-def query_messages(question: dict) -> list[dict]:
-    """The chat messages that ask the LLM to write a search query."""
-    return [{"role": "user", "content": f"{QUERY_PROMPT}\n\n{format_question(question)}"}]
+def query_messages(question: dict, style: str = "keywords") -> list[dict]:
+    """The chat messages that ask the LLM to write a search query in the given style."""
+    return [{"role": "user", "content": f"{QUERY_PROMPTS[style]}\n\n{format_question(question)}"}]
 
 
 def strip_thinking(text: str) -> str:
@@ -139,18 +146,24 @@ class RAGSolver(Solver):
                           retrieval evaluation)
       "llm":              the LLM first writes its own search query (the step a tool-calling
                           agent would take), then we search with it
+    query_style (only for "llm"): "keywords" or "sentence", see QUERY_PROMPTS
     """
 
-    def __init__(self, llm, tool: SearchTool, query_mode: str = "question+options"):
+    def __init__(self, llm, tool: SearchTool, query_mode: str = "question+options",
+                 query_style: str = "keywords"):
         if query_mode not in ("question+options", "llm"):
             raise ValueError(f"unknown query_mode {query_mode}")
+        if query_style not in QUERY_PROMPTS:
+            raise ValueError(f"unknown query_style {query_style}")
         self.llm = llm
         self.tool = tool
         self.query_mode = query_mode
+        self.query_style = query_style
 
     def make_queries(self, questions: list[dict]) -> list[str]:
         if self.query_mode == "llm":
-            outputs = chat_batch(self.llm, [query_messages(q) for q in questions], max_tokens=32)
+            outputs = chat_batch(self.llm, [query_messages(q, self.query_style) for q in questions],
+                                 max_tokens=48)
             return [clean_query(out) or q["text"] for out, q in zip(outputs, questions)]
         return [question_with_options(q["text"], [o["text"] for o in q["options"]])[0] for q in questions]
 

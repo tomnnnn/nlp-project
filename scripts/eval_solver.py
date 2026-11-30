@@ -6,7 +6,9 @@ Runs each setup on the eval questions and prints accuracy per category:
     bm25        RAG, search BM25 with question + options
     dense       RAG, search dense with question + options
     hybrid      RAG, search BM25 + dense (rank fusion) with question + options
-    llm-query   RAG, the LLM writes its own search query, then BM25 (configurable)
+    llm-query   RAG, the LLM writes its own search query, then searches with each retriever in
+                --llm-query-retrievers, for each query style in --query-styles
+                (keywords: 3-8 keywords, suits BM25; sentence: a natural sentence, suits dense)
 
 Each RAG setup runs for every k in --ks (passages in the prompt).
 Per-question results (choice, correct, query, passages, raw output) go to a .jsonl file.
@@ -47,7 +49,7 @@ class FakeLLM:
 
     def chat(self, messages, **kwargs):
         text = messages[-1]["content"]
-        content = "Wikipedia" if "search query" in text else random.choice("ABCD")
+        content = "Wikipedia" if "to find the Wikipedia passage" in text else random.choice("ABCD")
         return {"role": "assistant", "content": content}
 
 
@@ -89,7 +91,10 @@ def main():
     parser.add_argument("--model", default="Qwen/Qwen3.5-2B")
     parser.add_argument("--setups", nargs="+", default=SETUPS, choices=SETUPS)
     parser.add_argument("--ks", nargs="+", type=int, default=[3, 5], help="passages in the prompt (RAG setups)")
-    parser.add_argument("--llm-query-retriever", default="bm25", choices=["bm25", "dense", "hybrid"])
+    parser.add_argument("--llm-query-retrievers", nargs="+", default=["bm25", "dense", "hybrid"],
+                        choices=["bm25", "dense", "hybrid"])
+    parser.add_argument("--query-styles", nargs="+", default=["keywords", "sentence"],
+                        choices=["keywords", "sentence"])
     parser.add_argument("--data", type=Path, default=DATA)
     parser.add_argument("--bm25-index", type=Path, default=BM25_INDEX)
     parser.add_argument("--dense-index", type=Path, default=DENSE_INDEX)
@@ -119,9 +124,11 @@ def main():
             continue
         for k in args.ks:
             if setup == "llm-query":
-                name = f"llm-query({args.llm_query_retriever}) k={k}"
-                runs.append((name, lambda k=k: RAGSolver(llm, SearchTool(retrievers.get(args.llm_query_retriever), k=k),
-                                                         query_mode="llm")))
+                for retriever in args.llm_query_retrievers:
+                    for style in args.query_styles:
+                        name = f"llm-{style}({retriever}) k={k}"
+                        runs.append((name, lambda r=retriever, s=style, k=k: RAGSolver(
+                            llm, SearchTool(retrievers.get(r), k=k), query_mode="llm", query_style=s)))
             else:
                 runs.append((f"{setup} k={k}", lambda s=setup, k=k: RAGSolver(llm, SearchTool(retrievers.get(s), k=k))))
 
@@ -160,8 +167,9 @@ def main():
 
     if "llm-query" in args.setups:
         print("\nexample queries written by the LLM:")
-        for r in [r for r in rows if r["setup"].startswith("llm-query")][:5]:
-            print(f"  {r['query']}")
+        for style in args.query_styles:
+            for r in [r for r in rows if r["setup"].startswith(f"llm-{style}")][:4]:
+                print(f"  [{style}] {r['query']}")
     print(f"\nper-question results: {out}")
 
 
