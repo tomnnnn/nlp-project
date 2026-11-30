@@ -17,3 +17,7 @@ models/
 
 # OS
 .DS_Store
+
+# RAG corpus and search indexes (large, rebuilt with scripts/build_corpus.py)
+data/corpus/
+data/index/
