@@ -96,3 +96,31 @@ def load_chunks(path: str | Path) -> Iterator[Chunk]:
     with open(path, encoding="utf-8") as f:
         for line in f:
             yield Chunk(**json.loads(line))
+
+
+class ChunkStore:
+    """Read chunk number i from a .jsonl file without loading all chunks into memory.
+
+    On creation it notes where every line starts (a few seconds for 1M chunks);
+    get(i) then jumps straight to line i. Used by retrievers that find positions
+    (e.g. "row 4512 of the embedding matrix") and need the matching chunk.
+    """
+
+    def __init__(self, path: str | Path):
+        import numpy as np
+
+        self.path = Path(path)
+        offsets, position = [], 0
+        with open(self.path, "rb") as f:
+            for line in f:
+                offsets.append(position)
+                position += len(line)
+        self.offsets = np.array(offsets, dtype=np.int64)
+        self._file = open(self.path, "rb")
+
+    def __len__(self) -> int:
+        return len(self.offsets)
+
+    def get(self, i: int) -> Chunk:
+        self._file.seek(int(self.offsets[i]))
+        return Chunk(**json.loads(self._file.readline()))

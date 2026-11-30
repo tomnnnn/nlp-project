@@ -3,3 +3,4 @@ requests
 datasets
 bm25s
 PyStemmer
+sentence-transformers
