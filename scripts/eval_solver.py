@@ -101,7 +101,8 @@ def main():
     parser.add_argument("--limit", type=int, default=None, help="only the first N questions")
     parser.add_argument("--max-model-len", type=int, default=8192)
     parser.add_argument("--tensor-parallel", type=int, default=1, help="GPUs to split the model over")
-    parser.add_argument("--gpu-memory", type=float, default=0.85, help="share of GPU memory vLLM may use")
+    parser.add_argument("--gpu-memory", type=float, default=0.70,
+                        help="share of GPU memory vLLM may use (leave room for other processes on the GPU)")
     parser.add_argument("--fake", action="store_true", help="random fake LLM, no GPU needed")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
