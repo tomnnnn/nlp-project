@@ -14,6 +14,8 @@ Builds on the retrieval-only results in [retrieval_bm25_dense_hybrid_simplewiki.
 
 Qwen3.5-2B does not start on Kaggle's T4s (its vLLM kernels need compute capability 8+), so each model ran on different hardware. Decoding is greedy, so the hardware should not change the answers in any meaningful way.
 
+**Per-question results** (choice, correct, query, retrieved chunk ids, raw output): [`rag_end_to_end_dev_Qwen3.5-2B.jsonl`](rag_end_to_end_dev_Qwen3.5-2B.jsonl) (checked: reproduces every number in the Qwen3.5-2B table below). The Qwen2.5-7B file stayed on Kaggle.
+
 **Command:** `python scripts/eval_solver.py --model <model> --setups vanilla bm25 dense hybrid llm-query --ks 3 5 --llm-query-retrievers bm25 dense hybrid` (via [`notebooks/eval_solver.ipynb`](../notebooks/eval_solver.ipynb)).
 
 **Setups** (all retrieval over Simple English Wikipedia, 1.08M chunks; prompts and solvers in `quiz/rag/solver.py`):
