@@ -31,7 +31,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))  # so `import quiz` works when run as a script
 
-from quiz.rag.solver import LLMSolver, RAGSolver  # noqa: E402
+from quiz.rag.solver import RAGSolver  # noqa: E402
+from quiz.solver import LLMSolver  # noqa: E402
 from quiz.rag.tool import SearchTool  # noqa: E402
 
 DATA = ROOT / "data" / "eval" / "dev.jsonl"
