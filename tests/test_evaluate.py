@@ -113,3 +113,31 @@ def test_cli_loads_selected_solver_without_model_dependencies(tmp_path):
     report = json.loads((run / "summary.json").read_text())
     assert report["solver"] == "demo_solver:solve"
     assert report["overall"]["questions"] == report["overall"]["correct"] == 2
+
+
+def test_included_demo_runs_directly_on_real_dev_data(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    run = tmp_path / "demo"
+    result = subprocess.run(
+        [sys.executable, "evaluate.py", "--solver", "example_solver:solve",
+         "--output", str(run), "--limit", "3"],
+        cwd=root, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    report = json.loads((run / "summary.json").read_text())
+    assert report["overall"]["questions"] == 3
+    assert report["overall"]["invalid"] == report["overall"]["errors"] == 0
+    rows = [json.loads(line) for line in (run / "answers.jsonl").read_text().splitlines()]
+    assert all(row["trace"][0]["stage"] == "demo" for row in rows)
+
+
+def test_missing_solver_explains_file_and_function_instead_of_traceback(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "evaluate.py", "--solver", "my_solver:solve",
+         "--output", str(tmp_path / "unused")],
+        cwd=root, capture_output=True, text=True)
+    assert result.returncode == 2
+    assert "function 'solve' in 'my_solver.py'" in result.stderr
+    assert "example_solver:solve" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not (tmp_path / "unused").exists()
