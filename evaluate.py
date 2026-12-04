@@ -97,7 +97,7 @@ def evaluate(solver, data_path, output_dir, limit=20, name=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--solver", required=True, help="Python module:function, e.g. my_solver:solve")
+    parser.add_argument("--solver", required=True, help="Python file:function, e.g. example_solver:solve")
     parser.add_argument("--data", default="data/eval/dev.jsonl")
     parser.add_argument("--output", required=True, help="New run directory")
     parser.add_argument("--limit", type=int, default=20, help="Question count (default: 20)")
@@ -108,7 +108,15 @@ def main():
     if Path(args.output).exists():
         parser.error("Output directory already exists; choose a new run name")
     module, function = args.solver.split(":", 1)
-    solver = getattr(importlib.import_module(module), function)
+    try:
+        solver = getattr(importlib.import_module(module), function)
+    except ModuleNotFoundError as exc:
+        if exc.name != module:
+            raise
+        parser.error(
+            f"Solver module '{module}' was not found. '{module}:{function}' means "
+            f"function '{function}' in '{module}.py'. "
+            "Try --solver example_solver:solve for the included demo (no model needed).")
     evaluate(solver, args.data, args.output, limit=args.limit, name=args.solver)
 
 
