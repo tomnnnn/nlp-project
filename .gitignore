@@ -1,6 +1,7 @@
 # Python
 __pycache__/
 *.pyc
+*.egg-info/
 .venv/
 venv/
 
@@ -13,7 +14,15 @@ venv/
 # Run logs and model files
 data/runs/*
 !data/runs/.gitkeep
+data/*.log
 models/
+
+# Evaluation artifacts
+metrics/*.json
+!metrics/.gitkeep
+mlflow.db
+mlflow.db-*
+mlruns/
 
 # OS
 .DS_Store

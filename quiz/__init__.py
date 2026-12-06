@@ -1,1 +1,3 @@
-"""Quiz agent package: the code that plays the Million Token Question quiz."""
+"""Quiz agent package: DSPy solvers, RAG, tools, clients and evaluation."""
+
+__all__ = []

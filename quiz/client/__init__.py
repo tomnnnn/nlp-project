@@ -1,4 +1,38 @@
-from .local import QuizClientLocal
-from .api import QuizClientAPI
+"""Quiz clients and their typed responses."""
 
-__all__ = ["QuizClientLocal", "QuizClientAPI"]
+from .api import QuizClientAPI
+from .base import QuizClient, QuizError
+from .local import QuizClientLocal
+from .models import (
+    AnswerResult,
+    AudioOption,
+    AudioQuestion,
+    Category,
+    Option,
+    Question,
+    QuestionId,
+    Round,
+    Score,
+    Scoring,
+    ServedQuestion,
+    Status,
+)
+
+__all__ = [
+    "AnswerResult",
+    "AudioOption",
+    "AudioQuestion",
+    "Category",
+    "Option",
+    "Question",
+    "QuestionId",
+    "QuizClient",
+    "QuizClientAPI",
+    "QuizClientLocal",
+    "QuizError",
+    "Round",
+    "Score",
+    "Scoring",
+    "ServedQuestion",
+    "Status",
+]

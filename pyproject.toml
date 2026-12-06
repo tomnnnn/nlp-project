@@ -1,12 +1,27 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "nlp-project"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "dspy>=3.0",
+    "mlflow>=3.0",
+    "numpy>=1.23",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+dense = ["sentence-transformers"]
+rerank = ["torch", "transformers"]
+vllm = ["vllm"]
+voice = ["numpy", "librosa", "scipy", "torch", "transformers"]
+
+[project.scripts]
+quiz-evaluate = "quiz.evaluate:main"
 
 [tool.setuptools.packages.find]
-where = ["quiz"]
+where = ["."]
+include = ["quiz*"]

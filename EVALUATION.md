@@ -1,72 +1,112 @@
 # How evaluation works
 
-A **solver** is a function that answers one multiple-choice question.
-The **evaluator** runs that function on questions from a file and scores its answers:
+A **solver** is a DSPy module that answers one multiple-choice question. Evaluation
+uses `dspy.Evaluate`:
 
 ```text
-dev.jsonl -> solver(question) -> compare with correct answer -> save results
+dev.jsonl -> dspy.Example -> solver(question=...) -> metric -> metrics/<run>.json
 ```
 
-The file already contains the correct answers. The solver receives only `id`, `text`,
-and `options`; the evaluator keeps the correct answer for scoring. The solver returns
-an integer option ID or `{"prediction": 2, "trace": [...]}`. A trace is the solver's
-record of its steps, such as search queries, passages, and model outputs.
+## Data
 
-## Try the included demo
+`quiz/data.py` reads a labelled JSONL file. Each row contains `id`, `category`,
+`text`, `options` (`[{"id", "text"}]`) and the correct `answer`. Only the formatted
+question is passed to the solver; `answer` and `option_ids` stay on the example as
+labels.
 
-From the repository root:
+`--limit N` does not simply take the first N rows, because the files are grouped by
+category. It round-robins across categories so a small run still covers the quiz.
+
+## Metric
+
+The metric is `quiz.metrics.answer_accuracy`. It returns `1.0` only when the
+prediction is a valid option ID and equals the answer key. Invalid text, out-of-range
+IDs and exceptions score `0.0`. `quiz/evaluate.py` wraps the solver so an exception
+becomes an invalid prediction, so one broken question does not abort the whole run.
+
+## Running
 
 ```bash
-python evaluate.py --solver example_solver:solve --output quiz_runs/demo_v1 --limit 3
+python -m quiz.evaluate --solver baseline --limit 20
+python -m quiz.evaluate --solver rag --limit 50 --threads 4 --table
+python -m quiz.evaluate --solver agent --all --no-mlflow
 ```
 
-`example_solver:solve` means: call `solve(question)` from `example_solver.py`.
-This demo always chooses the first option. It checks that evaluation works; it uses
-no AI, GPU, or network. `--limit 3` means three questions.
+`--solver` is one of `baseline`, `rag`, `agent` (see `quiz/solvers/__init__.py`).
+`--threads` controls `dspy.Evaluate`'s worker count. The default is 1, which is the
+safest choice for a single local vLLM instance.
 
-The output directory contains:
+### From Python
 
-- `answers.jsonl`: one saved record per question, including prediction, correct answer,
-  trace, errors, and elapsed time.
-- `summary.json`: overall/per-category accuracy and timing statistics.
-
-Choose a new output directory each run (for example, `demo_v2`) to keep old results.
-
-## Evaluate our actual Wikipedia agent
-
-In `Quiz_Agent.ipynb`, run the definition cells, `load_models()` and `warm_up()` first.
-Put `evaluate.py` next to the notebook, then run this cell on the GPU VM:
+The CLI is only a thin wrapper. Import and call the same functions directly:
 
 ```python
-from evaluate import evaluate as evaluate_solver
+from quiz.data import load_examples
+from quiz.evaluate import run_evaluation
+from quiz.lm import configure
+from quiz.solvers import build_solver
 
-def wiki_agent(question):
-    result = solve(question)
-    wait_until_ready()
-    return result
+configure()  # reads QUIZ_MODEL / QUIZ_API_BASE / QUIZ_API_KEY
+examples = load_examples("data/eval/dev.jsonl", limit=20)
+solver = build_solver("rag")
 
-summary = evaluate_solver(
-    wiki_agent, "dev.jsonl", "quiz_runs/wiki_agent_v1", limit=20
+result, summary, metrics_path = run_evaluation(
+    solver,
+    examples,
+    solver_name="rag",
+    data="data/eval/dev.jsonl",
+    threads=1,
+    no_mlflow=True,  # omit to log to MLflow
 )
+print(summary["accuracy"], metrics_path)
 ```
 
-This uses the notebook's real model and tools. The wrapper waits for its worker to
-finish between questions. Use `data/eval/dev.jsonl` when running from the repository
-root instead of the VM folder. Set `limit=300` for all 300 dev questions.
+`run_evaluation` wraps `dspy.Evaluate`, writes the metrics JSON and handles MLflow.
+Use `evaluate` if you want the same run without MLflow, or build the
+`dspy.Evaluate` object yourself when you need custom behaviour. For the agent,
+pass `build_solver("agent", max_iters=6)` and
+`max_iters=6` to `run_evaluation` so the parameter is logged with the run.
 
-## Connect another solver
+## Output
 
-For a solver in `teammate_solver.py`, use `--solver teammate_solver:solve`.
-Its model should already be initialized before evaluation (in that module for CLI use).
-Use the same dataset and limit for fair comparisons; questions follow file order.
-The solver supplies its own JSON-serializable traces. Errors are saved and evaluation
-continues. Calls over 30 seconds are counted, not cancelled. Model setup is outside
-the measured time; the agent wrapper's worker wait is included. The evaluator uses
-local dev data and never requests questions from the course API.
+Every run writes one JSON file to `metrics/`:
 
-Completed answers stay saved after an interruption. To read them without a model:
-
-```python
-from evaluate import summarize
-summary = summarize("quiz_runs/wiki_agent_v1/answers.jsonl")
+```json
+{
+  "summary": {
+    "solver": "rag",
+    "model": "openai/Qwen/Qwen3.5-9B",
+    "questions": 20,
+    "correct": 13,
+    "accuracy": 0.65,
+    "by_category": {"ancient_history": {"questions": 4, "correct": 3, "accuracy": 0.75}}
+  },
+  "rows": [
+    {
+      "id": "...",
+      "category": "ancient_history",
+      "answer": 2,
+      "prediction": 2,
+      "score": 1.0,
+      "prediction_data": {"rationale": "...", "answer": 2}
+    }
+  ]
+}
 ```
+
+`prediction_data` keeps the solver's reasoning and ReAct trajectory when the module
+returns them.
+
+## MLflow
+
+MLflow logging is on by default. The store is a local SQLite database
+(`mlflow.db`) unless `MLFLOW_TRACKING_URI` is set, and the experiment is `quiz`
+unless `MLFLOW_EXPERIMENT` is set. `mlflow.dspy.autolog` records DSPy traces and
+evaluation events, while the runner logs the accuracy, parameters and the metrics
+JSON as an artifact.
+
+```bash
+mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
+
+Use `--no-mlflow` for a run without an MLflow store.

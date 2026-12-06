@@ -1,2 +1,5 @@
-# Python packages for the project (added as we need them)
+# Python packages for the project
+dspy>=3.0
+mlflow>=3.0
+numpy>=1.23
 requests

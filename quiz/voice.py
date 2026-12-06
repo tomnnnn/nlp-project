@@ -1,5 +1,10 @@
-"""Voice mode: turn the audio recordings of a question and its options into text.
+"""Voice mode: turn a question's audio recordings into text.
 
-Uses a speech recognition model (e.g. Whisper), so a voice question can be handled
-like a text question.
+This is intentionally still a stub. The course text mode and the DSPy solvers do
+not need it, and the final notebook's Whisper implementation has not been ported.
 """
+from __future__ import annotations
+
+
+def transcribe(*args, **kwargs):
+    raise NotImplementedError("Voice mode has not been ported to the DSPy framework yet.")
