@@ -58,3 +58,20 @@ DENSE_MODEL = os.environ.get(
 )
 DENSE_DEVICE = os.environ.get("QUIZ_DENSE_DEVICE", "cpu")
 DENSE_BATCH_SIZE = int(os.environ.get("QUIZ_DENSE_BATCH_SIZE", "32"))
+
+# --- offline RAG (rag-local corpus and indexes) ----------------------------
+
+# ``bm25``, ``dense`` or ``hybrid``. The index folders are built with
+# ``scripts/build_index.py`` / ``scripts/build_dense_index.py``.
+OFFLINE_RETRIEVER = os.environ.get("QUIZ_OFFLINE_RETRIEVER", "bm25").lower()
+OFFLINE_CORPUS = Path(
+    os.environ.get("QUIZ_OFFLINE_CORPUS", ROOT / "data" / "corpus" / "simplewiki.jsonl")
+)
+OFFLINE_BM25_INDEX = Path(
+    os.environ.get("QUIZ_OFFLINE_BM25_INDEX", ROOT / "data" / "index" / "bm25_simplewiki")
+)
+OFFLINE_DENSE_INDEX = Path(
+    os.environ.get("QUIZ_OFFLINE_DENSE_INDEX", ROOT / "data" / "index" / "dense_simplewiki")
+)
+OFFLINE_PASSAGES = int(os.environ.get("QUIZ_OFFLINE_PASSAGES", "5"))
+OFFLINE_MAX_CHARS = int(os.environ.get("QUIZ_OFFLINE_MAX_CHARS", "600"))

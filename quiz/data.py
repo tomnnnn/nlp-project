@@ -6,11 +6,16 @@ formatted question. The example keeps ``answer`` and ``option_ids`` as labels.
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Iterable
 
 import dspy
+
+from quiz.client.models import Option, Question
+
+_OPTION_LINE = re.compile(r"^\s*(-?\d+):\s?(.*)$")
 
 
 def format_question(text: str | None, options: Iterable) -> str:
@@ -36,6 +41,33 @@ def make_example(row: dict) -> dspy.Example:
         answer=int(row["answer"]),
         option_ids=option_ids,
     ).with_inputs("question")
+
+
+def parse_formatted_question(question: str) -> Question:
+    """Turn a solver input back into a typed question.
+
+    Solvers receive the formatted string that ``dspy.Example`` exposes. Some
+    tools (numeric option matching, formula checks) need the structured question,
+    so read the trailing ``id: text`` lines and use the rest as the question.
+    """
+    lines = question.strip("\n").split("\n")
+    options: list[Option] = []
+    split = len(lines)
+    for index in range(len(lines) - 1, -1, -1):
+        match = _OPTION_LINE.match(lines[index])
+        if match is None:
+            break
+        options.append(Option(id=int(match.group(1)), text=match.group(2).strip()))
+        split = index
+    if not options:
+        raise ValueError("The question has no 'id: text' option lines.")
+    options.reverse()
+    return Question(
+        id="",
+        category="unknown",
+        options=options,
+        text="\n".join(lines[:split]).strip(),
+    )
 
 
 def load_examples(path: str | Path, limit: int | None = 20) -> list[dspy.Example]:

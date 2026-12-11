@@ -1,7 +1,9 @@
-"""Tools the agent can call: Wikipedia, Wikidata, and a safe calculator.
+"""Deterministic tools used by the tool-using solvers.
 
-The calculator evaluates a restricted AST rather than ``eval``. ``make_tools``
-exposes everything as ``dspy.Tool`` objects for ``dspy.ReAct``.
+Ported from the final notebook: a restricted-AST calculator (including
+integration and root finding), signed-integer representation checks, numeric
+option matching, and the formula checks for average completion time, weak-acid
+pKa and washer volume.
 """
 from __future__ import annotations
 
@@ -15,10 +17,10 @@ from decimal import Decimal, InvalidOperation
 import requests
 
 from quiz import config
+from quiz.rag.offline import format_chunks, get_offline_retriever
 from quiz.rag.retriever import WikipediaRetriever
 from quiz.rag.wikipedia import Wikipedia
-
-# --- calculator -------------------------------------------------------------
+from .client.models import Question
 
 CALC_FUNCTIONS = {
     name: getattr(math, name)
@@ -36,16 +38,17 @@ CALC_OPERATORS = {
 }
 
 
-def _integrate_numeric(function, lower: float, upper: float) -> float:
+# --- calculator --------------------------------------------------------------
+
+def integrate_numeric(function, lower, upper):
     if not (math.isfinite(lower) and math.isfinite(upper) and lower < upper):
         raise ValueError("Use finite, increasing integration bounds.")
+    # Compare error-corrected Simpson estimates at two resolutions.
     step = (upper - lower) / 64
     areas = [function(lower + i * step) for i in range(65)]
 
     def simpson(values, spacing):
-        interior = math.fsum(
-            (4 if i % 2 else 2) * value for i, value in enumerate(values[1:-1], 1)
-        )
+        interior = math.fsum((4 if i % 2 else 2) * value for i, value in enumerate(values[1:-1], 1))
         return spacing / 3 * (values[0] + interior + values[-1])
 
     fine = simpson(areas, step)
@@ -55,10 +58,10 @@ def _integrate_numeric(function, lower: float, upper: float) -> float:
     check = medium + (medium - coarse) / 15
     if not math.isclose(value, check, rel_tol=1e-8, abs_tol=1e-10):
         raise ValueError("The integral did not converge at both resolutions.")
-    return value
+    return value, {"coarse_estimate": check}
 
 
-def _bracketed_root(function, lower: float, upper: float) -> float:
+def bracketed_root(function, lower, upper):
     if not lower < upper:
         raise ValueError("Use increasing root bounds.")
     left, right = function(lower), function(upper)
@@ -81,8 +84,7 @@ def _bracketed_root(function, lower: float, upper: float) -> float:
 
 
 def calculate(expression: str) -> str:
-    """Evaluate arithmetic safely. Supports pi, e, sqrt/log/log10/trig, gcd/lcm,
-    ``integrate(f, lower, upper)`` and ``root(f, lower, upper)`` with ``x``."""
+    """Evaluate a restricted AST. The sampled variable x is scoped to integrate and root."""
     if len(expression) > 256:
         raise ValueError("Calculator expressions are limited to 256 characters.")
     tree = ast.parse(expression, mode="eval")
@@ -106,17 +108,16 @@ def calculate(expression: str) -> str:
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
             name = node.func.id
             if name in {"integrate", "root"} and len(node.args) == 3 and x is None:
-                expression_node, lower_node, upper_node = node.args
+                inner, lower_node, upper_node = node.args
                 lower, upper = visit(lower_node), visit(upper_node)
 
                 def function(point):
-                    return visit(expression_node, point)
+                    return visit(inner, point)
 
-                value = (
-                    _integrate_numeric(function, lower, upper)
-                    if name == "integrate"
-                    else _bracketed_root(function, lower, upper)
-                )
+                if name == "integrate":
+                    value, _ = integrate_numeric(function, lower, upper)
+                else:
+                    value = bracketed_root(function, lower, upper)
             elif name in CALC_FUNCTIONS and len(node.args) <= 2:
                 args = [visit(arg, x) for arg in node.args]
                 if name in {"gcd", "lcm"}:
@@ -128,7 +129,6 @@ def calculate(expression: str) -> str:
                 raise ValueError("Unsupported calculator expression.")
         else:
             raise ValueError("Unsupported calculator expression.")
-
         if not isinstance(value, (int, float)) or not math.isfinite(value) or abs(value) > 1e100:
             raise ValueError("Calculator result is not a finite real number within ±1e100.")
         return value
@@ -140,11 +140,13 @@ def calculate(expression: str) -> str:
     return format(visit(tree.body), ".12g")
 
 
-def numeric_options(question: dict) -> list[tuple[int, float, float, str]]:
-    """Read numeric choices with no unit or the same unit on every choice."""
+# --- numeric options ---------------------------------------------------------
+
+def numeric_options(question: Question) -> list[tuple[int, float, float, str]]:
+    """Read numeric choices with either no units or the same unit on each choice."""
     parsed = []
-    for option in question["options"]:
-        text = option["text"].strip().replace("−", "-")
+    for option in question.options:
+        text = (option.text or "").strip().replace("−", "-")
         text = re.sub(r"(?<=\d)\s*π", "*π", text).replace("π", "pi")
         expression, unit = text, ""
         try:
@@ -162,11 +164,11 @@ def numeric_options(question: dict) -> list[tuple[int, float, float, str]]:
         except InvalidOperation:
             precision = 0
         tolerance = 0.5 * 10.0 ** precision if precision < 0 else 0.0
-        parsed.append((option["id"], value, tolerance, unit.strip()))
+        parsed.append((option.id, value, tolerance, unit.strip()))
     return parsed if len({entry[3] for entry in parsed}) == 1 else []
 
 
-def matching_options(value: float, options: list[tuple[int, float, float, str]]) -> list[int]:
+def matching_options(value, options) -> list[int]:
     return [
         option_id
         for option_id, target, tolerance, _ in options
@@ -175,19 +177,19 @@ def matching_options(value: float, options: list[tuple[int, float, float, str]])
     ]
 
 
-def _parse_numeric_options(text: str) -> list[tuple[int, float, float, str]]:
-    """Parse ``"0=1.5, 1=2, 2=pi"`` into the calculator's option tuples."""
-    options = []
-    for part in text.split(","):
-        if "=" not in part:
-            raise ValueError("Options must look like '0=1.5, 1=2'.")
-        option_id, expression = part.split("=", 1)
-        options.append((int(option_id.strip()), float(calculate(expression.strip())), 0.0, ""))
-    return options
+def closest_numeric_option(value, options, relative: float = 0.02):
+    ranked = sorted(
+        (abs(value - target), option_id, target, rounding)
+        for option_id, target, rounding, _ in options
+    )
+    distance, option_id, target, rounding = ranked[0]
+    if len(ranked) > 1 and math.isclose(distance, ranked[1][0], rel_tol=1e-12, abs_tol=1e-12):
+        return None
+    limit = max(2 * rounding, relative * abs(target))
+    return option_id if distance <= limit else None
 
 
-def equation_matches(expression: str, options: list[tuple[int, float, float, str]]):
-    """Test each numeric option in an equation; ``x`` is the candidate value."""
+def equation_matches(expression: str, options):
     if not options or not re.search(r"\bx\b", expression):
         raise ValueError("The equation needs numeric choices and x as the candidate variable.")
     if "=" in expression:
@@ -202,6 +204,7 @@ def equation_matches(expression: str, options: list[tuple[int, float, float, str
         except ArithmeticError:
             residuals[option_id] = None
         except ValueError as error:
+            # math domain errors rule out a candidate, while bad expressions need a new call.
             if str(error) != "math domain error":
                 raise
             residuals[option_id] = None
@@ -213,14 +216,16 @@ def equation_matches(expression: str, options: list[tuple[int, float, float, str
     return matches, residuals
 
 
-def signed_add_result(bits: int, left: str, right: str) -> dict:
-    """Evaluate a signed addition in sign-magnitude, one's and two's complement."""
+# --- signed representations --------------------------------------------------
+
+def signed_add_result(bits, left, right):
     representations = ("sign and magnitude", "one's complement", "two's complement")
     if type(bits) is not int or bits < 1:
         raise ValueError("Bit width must be a positive integer.")
 
-    def operand(text: str, representation: str) -> int:
+    def operand(text, representation):
         text = text.strip()
+        # A leading zero in a full-width binary string can be the sign bit.
         bare_bits = len(text) == bits and re.fullmatch(r"0[01]*", text) is not None
         if text.startswith("0b") or bare_bits:
             digits = text.removeprefix("0b")
@@ -253,6 +258,171 @@ def signed_add_result(bits: int, left: str, right: str) -> dict:
             "sum_fits": widths[2] < bits,
         }
     return result
+
+
+def needs_signed_add(question: Question) -> bool:
+    text = (question.text or "").lower().replace("’", "'")
+    return (
+        bool(re.search(r"\b(?:(?:one|two)'?s complement|sign (?:and|&) magnitude)\b", text))
+        and bool(re.search(r"\b(?:addition|adding|add|sum|overflow)\b", text))
+        and bool(re.search(r"\b[\w]+[- ]bit\b", text))
+    )
+
+
+def bit_width_match(question: Question, options):
+    text = (question.text or "").lower()
+    if not re.search(r"\bhow many bits\b", text):
+        return None
+    digit = re.search(r"\b(?:per|each|one|a(?: single)?) (binary|octal|hexadecimal) digit\b", text)
+    if not digit:
+        return None
+    radix = {"binary": 2, "octal": 8, "hexadecimal": 16}[digit[1]]
+    width = (radix - 1).bit_length()
+    matches = matching_options(width, options)
+    return (matches[0], radix, width) if len(matches) == 1 else None
+
+
+# --- formula checks ----------------------------------------------------------
+
+ROTATION_AXIS = re.compile(
+    r"\brotat\w*\b.*\b(?:about|around) (?:the )?([xy])[ -]axis\b", re.IGNORECASE
+)
+
+
+def formula_check_kind(question: Question):
+    text = (question.text or "").lower()
+    simultaneous = (
+        re.search(r"\bat (?:time )?0\b.*\bavailable\b", text)
+        or re.search(r"\ball\b.*\bavailable at the same time\b", text)
+    )
+    if (
+        simultaneous
+        and re.search(r"\bsingle (?:processor|machine)\b", text)
+        and re.search(r"\b(?:minimum|minimize)\b.*\b(?:average|mean) completion time\b", text)
+    ):
+        return "completion_mean"
+    if (
+        "weak" in text
+        and "monoprotic" in text
+        and "water" in text
+        and re.search(r"\bph\b", text)
+        and re.search(r"\b(?:what is|calculate|determine|find)\b[^?.]*\bpka\b", text)
+    ):
+        return "weak_acid_pka"
+    if "volume" in text and ROTATION_AXIS.search(text):
+        return "washer_volume"
+    return None
+
+
+def stated_processing_times(text: str):
+    number = r"(?:\d+(?:\.\d+)?|\.\d+)"
+    series = rf"{number}(?:\s*(?:,\s*(?:and\s+)?|\band\s+){number})+"
+    match = re.search(
+        rf"\b(?:service|processing) times\s*(?:of\b|are\b|:)\s*({series})"
+        r"(?=\s*(?:time units?\b|seconds?\b|minutes?\b|hours?\b|[.;?]|$))",
+        text,
+        re.IGNORECASE,
+    )
+    return [float(n) for n in re.findall(number, match[1])] if match else None
+
+
+def completion_mean(durations):
+    if not durations or any(not math.isfinite(value) or value <= 0 for value in durations):
+        raise ValueError("Processing durations must be positive and finite.")
+    elapsed, completion_times = 0, []
+    for duration in sorted(durations):
+        elapsed += duration
+        completion_times.append(elapsed)
+    return math.fsum(completion_times) / len(completion_times), {
+        "completion_times": completion_times
+    }
+
+
+def weak_acid_pka(ph, concentration):
+    if not math.isfinite(ph) or not math.isfinite(concentration):
+        raise ValueError("Use a finite pH and concentration.")
+    hydrogen = 10 ** (-ph)
+    remaining_acid = concentration - hydrogen
+    if not 0 < hydrogen < concentration:
+        raise ValueError("The inferred dissociation must be below the initial acid concentration.")
+    # Ka = [H+]^2 / [HA] for a weak monoprotic acid dissolved in water.
+    return 2 * ph + math.log10(remaining_acid), {
+        "hydrogen_molar": hydrogen,
+        "acid_molar": remaining_acid,
+    }
+
+
+def washer_volume(lower, upper, outer, inner):
+    outer, inner = outer.replace("^", "**"), inner.replace("^", "**")
+
+    def annulus_at(t):
+        outside = float(calculate(re.sub(r"\bt\b", f"({t!r})", outer)))
+        inside = float(calculate(re.sub(r"\bt\b", f"({t!r})", inner)))
+        if not 0 <= inside <= outside:
+            raise ValueError("Washer radii must be nonnegative and ordered.")
+        return math.pi * (outside ** 2 - inside ** 2)
+
+    return integrate_numeric(annulus_at, lower, upper)
+
+
+def apply_formula_check(kind: str, question: Question, plan: dict):
+    if kind == "completion_mean":
+        value, details = completion_mean(plan["durations"])
+    elif kind == "weak_acid_pka":
+        value, details = weak_acid_pka(plan["ph"], float(calculate(plan["concentration"])))
+    else:
+        value, details = washer_volume(plan["lower"], plan["upper"], plan["outer"], plan["inner"])
+    if not math.isfinite(value):
+        raise ValueError("The formula check needs a finite result.")
+    matches = matching_options(value, numeric_options(question))
+    return (matches[0] if len(matches) == 1 else None), {
+        "value": value,
+        "matches": matches,
+        "details": details,
+    }
+
+
+def has_fixed_job_order(question: Question) -> bool:
+    text = (question.text or "").lower()
+    return bool(
+        re.search(
+            r"\b(?:fixed|prescribed|given|specified|listed) (?:job )?order\b"
+            r"|\bin (?:exactly )?(?:that|the same) order\b"
+            r"|\bin the order (?:given|shown|listed)\b",
+            text,
+        )
+    )
+
+
+def signed_representation_question(question: Question) -> bool:
+    text = (question.text or "").lower()
+    broad_match = (
+        re.search(r"\bsigned representations?\b", text)
+        and re.search(r"\b(?:add|added|adding|addition|sum|overflow)\b", text)
+        and re.search(r"\b\w+[- ]bit\b", text)
+    )
+    return needs_signed_add(question) or bool(broad_match)
+
+
+CALCULATION_WORDS = re.compile(
+    r"\b(?:calculate|compute|evaluate|estimate|simplify|solve|convert|"
+    r"how many|how much|total|sum|product|difference|quotient|average|mean|median|"
+    r"percent|percentage|ratio|rate|probability|area|volume|perimeter|circumference|"
+    r"integral|integrate|derivative|equation|root|square root|logarithm|"
+    r"minimum|maximum|interest|profit|discount)\b",
+    re.IGNORECASE,
+)
+
+
+def looks_calculational(question: Question) -> bool:
+    """Whether the notebook would route this question to a calculator tool."""
+    text = question.text or ""
+    if signed_representation_question(question) or formula_check_kind(question):
+        return True
+    if not numeric_options(question):
+        return False
+    math_symbols = bool(re.search(r"[=+*/^]|\b(?:sqrt|log|sin|cos|tan|pi)\b|π", text, re.IGNORECASE))
+    return bool(CALCULATION_WORDS.search(text) or math_symbols)
 
 
 # --- Wikidata ---------------------------------------------------------------
@@ -407,6 +577,17 @@ def wikipedia_search(query: str) -> str:
     return context or f"No Wikipedia passages found for {query!r}."
 
 
+def _parse_numeric_options(text: str) -> list[tuple[int, float, float, str]]:
+    """Parse ``"0=1.5, 1=2, 2=pi"`` into the calculator's option tuples."""
+    options = []
+    for part in text.split(","):
+        if "=" not in part:
+            raise ValueError("Options must look like '0=1.5, 1=2'.")
+        option_id, expression = part.split("=", 1)
+        options.append((int(option_id.strip()), float(calculate(expression.strip())), 0.0, ""))
+    return options
+
+
 def calculator(expression: str) -> str:
     """Evaluate arithmetic, functions, definite integrals and bracketed roots."""
     return calculate(expression)
@@ -427,52 +608,107 @@ def signed_add(bits: int, left: str, right: str) -> str:
     return json.dumps(signed_add_result(bits, left, right))
 
 
-def make_tools() -> list["dspy.Tool"]:
-    """Tools for ``dspy.ReAct``."""
+def _offline_search(query: str, retriever=None) -> str:
+    try:
+        results = (retriever or get_offline_retriever()).search(
+            query, k=config.OFFLINE_PASSAGES
+        )
+    except Exception as error:  # a missing index must not lose a live question
+        return f"Offline RAG lookup failed: {error}"
+    return (
+        format_chunks(results, config.OFFLINE_MAX_CHARS)
+        or f"No offline passages found for {query!r}."
+    )
+
+
+def offline_rag_search(query: str) -> str:
+    """Search the local Simple English Wikipedia index for relevant passages."""
+    return _offline_search(query)
+
+
+def _offline_tool(retriever):
+    def search(query: str) -> str:
+        """Search the local Simple English Wikipedia index for relevant passages."""
+        return _offline_search(query, retriever)
+
+    return search
+
+
+TOOL_NAMES = (
+    "wikipedia",
+    "wikidata",
+    "calculator",
+    "check_equation",
+    "signed_add",
+    "offline_rag",
+)
+
+TOOL_DESCRIPTIONS = {
+    "wikipedia": (
+        "Search English Wikipedia online and return relevant passages. "
+        "Use a short keyword query with the main entity and the fact needed."
+    ),
+    "wikidata": (
+        "Look up one factual field for a person, place, work or group. "
+        "Fields: birth_place, birth_date, spouse, director, performer, based_on, "
+        "release_date, creator, location, parent."
+    ),
+    "calculator": (
+        "Evaluate arithmetic safely. Supports pi, e, sqrt, log, log10, sin, cos, "
+        "tan, exp, radians, degrees, abs, gcd, lcm, ** powers, "
+        "integrate(expression, lower, upper) and root(expression, lower, upper) "
+        "with x as the variable."
+    ),
+    "check_equation": (
+        "Test numeric answer options against an equation. Use x for the candidate "
+        "and pass options as '0=1.5, 1=2, 2=2.5'."
+    ),
+    "signed_add": (
+        "Check a signed integer addition in sign-magnitude, one's complement and "
+        "two's complement. Pass the bit width and decimal or 0b-prefixed operands."
+    ),
+    "offline_rag": (
+        "Search the local Simple English Wikipedia index. This works without the "
+        "internet; use short keyword queries with names and key terms."
+    ),
+}
+
+
+def make_tools(
+    names: list[str] | tuple[str, ...] | None = None,
+    *,
+    offline_retriever=None,
+) -> list["dspy.Tool"]:
+    """Create the requested tools for ``dspy.ReAct``.
+
+    ``names`` selects tool subsets for experiments, e.g. ``["offline_rag"]`` or
+    ``["wikipedia", "wikidata"]``. The default is every tool in ``TOOL_NAMES``.
+    """
     import dspy
 
-    return [
-        dspy.Tool(
-            wikipedia_search,
-            name="wikipedia",
-            desc=(
-                "Search English Wikipedia and return relevant passages. "
-                "Use a short keyword query with the main entity and the fact needed."
-            ),
-        ),
-        dspy.Tool(
-            wikidata_facts,
-            name="wikidata",
-            desc=(
-                "Look up one factual field for a person, place, work or group. "
-                "Fields: birth_place, birth_date, spouse, director, performer, based_on, "
-                "release_date, creator, location, parent."
-            ),
-        ),
-        dspy.Tool(
-            calculator,
-            name="calculator",
-            desc=(
-                "Evaluate arithmetic safely. Supports pi, e, sqrt, log, log10, sin, cos, "
-                "tan, exp, radians, degrees, abs, gcd, lcm, ** powers, "
-                "integrate(expression, lower, upper) and root(expression, lower, upper) "
-                "with x as the variable."
-            ),
-        ),
-        dspy.Tool(
-            check_equation,
-            name="check_equation",
-            desc=(
-                "Test numeric answer options against an equation. Use x for the candidate "
-                "and pass options as '0=1.5, 1=2, 2=2.5'."
-            ),
-        ),
-        dspy.Tool(
-            signed_add,
-            name="signed_add",
-            desc=(
-                "Check a signed integer addition in sign-magnitude, one's complement and "
-                "two's complement. Pass the bit width and decimal or 0b-prefixed operands."
-            ),
-        ),
-    ]
+    selected = list(TOOL_NAMES if names is None else names)
+    unknown = sorted(set(selected) - set(TOOL_NAMES))
+    if unknown:
+        raise ValueError(
+            f"Unknown tool(s): {', '.join(unknown)}; choose from {', '.join(TOOL_NAMES)}"
+        )
+
+    implementations = {
+        "wikipedia": wikipedia_search,
+        "wikidata": wikidata_facts,
+        "calculator": calculator,
+        "check_equation": check_equation,
+        "signed_add": signed_add,
+    }
+    tools = []
+    for name in selected:
+        if name == "offline_rag":
+            function = (
+                offline_rag_search
+                if offline_retriever is None
+                else _offline_tool(offline_retriever)
+            )
+        else:
+            function = implementations[name]
+        tools.append(dspy.Tool(function, name=name, desc=TOOL_DESCRIPTIONS[name]))
+    return tools

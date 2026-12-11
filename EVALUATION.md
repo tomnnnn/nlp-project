@@ -29,12 +29,56 @@ becomes an invalid prediction, so one broken question does not abort the whole r
 ```bash
 python -m quiz.evaluate --solver baseline --limit 20
 python -m quiz.evaluate --solver rag --limit 50 --threads 4 --table
+python -m quiz.evaluate --solver offline_rag --limit 20
+python -m quiz.evaluate --solver wikipedia --limit 20
+python -m quiz.evaluate --solver calculator --limit 20
+python -m quiz.evaluate --solver agreement --limit 20
+python -m quiz.evaluate --solver notebook --all --no-mlflow
 python -m quiz.evaluate --solver agent --all --no-mlflow
+python -m quiz.evaluate --solver agent --tools offline_rag --all --no-mlflow
+python -m quiz.evaluate --solver agent --tools wikipedia,wikidata,offline_rag --all
 ```
 
-`--solver` is one of `baseline`, `rag`, `agent` (see `quiz/solvers/__init__.py`).
-`--threads` controls `dspy.Evaluate`'s worker count. The default is 1, which is the
-safest choice for a single local vLLM instance.
+`--solver` is one of `baseline`, `rag`, `offline_rag`, `wikipedia`, `calculator`,
+`agreement`, `agent` or `notebook` (see `quiz/solvers/__init__.py`).
+`offline_rag` uses the local corpus from `quiz/rag/offline/`; build it with
+`scripts/build_corpus.py` and `scripts/build_index.py` first. `--tools` restricts
+the agent to a comma-separated subset of `wikipedia`, `wikidata`, `calculator`,
+`check_equation`, `signed_add` and `offline_rag`. The offline path can be
+overridden with `--offline-method bm25|dense|hybrid`, `--offline-index` and
+`--offline-dense-index`.
+
+The search/calculator/agreement solvers mirror the final notebook: repeated
+Wikipedia search, calculator refinement, rotated-option agreement, and the full
+pipeline. `--max-iters` controls tool turns or search rounds for `agent`,
+`wikipedia` and `notebook`. `--threads` controls `dspy.Evaluate`'s worker count.
+The default is 1, which is the safest choice for a single local vLLM instance.
+
+### Experiment presets
+
+`quiz.experiments` contains the same named configurations used by
+`vllm_evaluate.ipynb`:
+
+```bash
+python -m quiz.experiments --list
+python -m quiz.experiments --experiment agent_offline_rag --all
+python -m quiz.experiments --experiment agent_offline_and_wikipedia --limit 50
+```
+
+From Python, use `run_experiment`:
+
+```python
+from quiz.data import load_examples
+from quiz.experiments import run_experiment
+
+examples = load_examples("data/eval/dev.jsonl", limit=20)
+result, summary, path = run_experiment(
+    "agent_calculator",
+    examples,
+    data="data/eval/dev.jsonl",
+    no_mlflow=True,
+)
+```
 
 ### From Python
 

@@ -17,6 +17,10 @@ data/runs/*
 data/*.log
 models/
 
+# Offline RAG corpus and indexes (rebuild with scripts/build_*.py)
+data/corpus/
+data/index/
+
 # Evaluation artifacts
 metrics/*.json
 !metrics/.gitkeep

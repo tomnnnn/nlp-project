@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -208,6 +209,17 @@ def run_evaluation(
             output=output,
         )
         mlflow.log_metric("accuracy", summary["accuracy"])
+        for category, group in summary["by_category"].items():
+            key = re.sub(r"[^0-9A-Za-z_]", "_", category)
+            mlflow.log_metric(f"accuracy_{key}", group["accuracy"])
+            mlflow.log_metric(f"questions_{key}", group["questions"])
+        mlflow.set_tags({
+            "categories": ",".join(summary["by_category"]),
+            "solver": solver_name,
+            "model": model or config.MODEL,
+        })
+        mlflow.log_dict(summary, "summary.json")
+        mlflow.log_dict({"by_category": summary["by_category"]}, "by_category.json")
         mlflow.log_artifact(str(metrics_path))
 
     return result, summary, metrics_path
@@ -221,7 +233,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--all", action="store_true", help="Evaluate every question")
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--model", default=None, help="Override QUIZ_MODEL (LiteLLM string)")
-    parser.add_argument("--max-iters", type=int, default=config.MAX_ITERS, help="Agent tool turns")
+    parser.add_argument(
+        "--tools",
+        default=None,
+        help="Comma-separated tools for the agent, e.g. offline_rag or wikipedia,wikidata",
+    )
+    parser.add_argument(
+        "--offline-method",
+        choices=["bm25", "dense", "hybrid"],
+        default=None,
+        help="Override QUIZ_OFFLINE_RETRIEVER for offline_rag and the offline tool",
+    )
+    parser.add_argument("--offline-index", default=None, help="BM25 index folder override")
+    parser.add_argument("--offline-dense-index", default=None, help="Dense index folder override")
+    parser.add_argument("--max-iters", type=int, default=None, help="Agent tool turns / search rounds (default: 6 for agent, 2 for search solvers)")
     parser.add_argument("--output", default=None, help="Output JSON (default: metrics/<solver>_<time>.json)")
     parser.add_argument("--table", action="store_true", help="Display dspy's result table")
     parser.add_argument("--experiment", default=None, help="MLflow experiment name")
@@ -235,7 +260,42 @@ def main(argv: list[str] | None = None) -> None:
     examples = load_examples(args.data, limit=None if args.all else args.limit)
     configure(model=args.model)
 
-    kwargs = {"max_iters": args.max_iters} if args.solver == "agent" else {}
+    offline_retriever = None
+    if args.offline_method or args.offline_index or args.offline_dense_index:
+        from quiz.rag.offline import load_retriever
+
+        offline_retriever = load_retriever(
+            args.offline_method,
+            bm25_index=args.offline_index,
+            dense_index=args.offline_dense_index,
+        )
+
+    kwargs: dict[str, Any]
+    if args.solver == "agent":
+        max_iters = args.max_iters if args.max_iters is not None else config.MAX_ITERS
+        kwargs = {"max_iters": max_iters}
+        if args.tools:
+            kwargs["tool_names"] = [
+                name.strip() for name in args.tools.split(",") if name.strip()
+            ]
+        if offline_retriever is not None:
+            kwargs["offline_retriever"] = offline_retriever
+    elif args.solver == "offline_rag":
+        max_iters = None
+        kwargs = (
+            {"retriever": offline_retriever}
+            if offline_retriever is not None
+            else {}
+        )
+    elif args.solver == "wikipedia":
+        max_iters = args.max_iters if args.max_iters is not None else 2
+        kwargs = {"max_searches": max_iters}
+    elif args.solver == "notebook":
+        max_iters = args.max_iters if args.max_iters is not None else 2
+        kwargs = {"max_tool_calls": max_iters}
+    else:
+        max_iters = None
+        kwargs = {}
     solver = build_solver(args.solver, **kwargs)
 
     _, summary, output = run_evaluation(
@@ -247,7 +307,7 @@ def main(argv: list[str] | None = None) -> None:
         threads=args.threads,
         display_table=args.table,
         output=args.output,
-        max_iters=args.max_iters if args.solver == "agent" else None,
+        max_iters=max_iters,
         mlflow_experiment=args.experiment,
         mlflow_run_name=args.run_name,
         no_mlflow=args.no_mlflow,

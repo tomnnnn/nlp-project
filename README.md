@@ -12,6 +12,14 @@ mamba activate nlp-project
 pip install -e .
 ```
 
+For the optional offline RAG index (BM25 over Simple English Wikipedia):
+
+```bash
+pip install -e ".[offline]"
+python scripts/build_corpus.py --limit 10000   # omit --limit for the full corpus
+python scripts/build_index.py
+```
+
 For the optional cross-encoder reranker:
 
 ```bash
@@ -43,15 +51,49 @@ All solvers take one input, `question`, formatted as the question text followed 
 | Name | Module | What it does |
 | --- | --- | --- |
 | `baseline` | `quiz/solvers/baseline.py` | One LM call, no retrieval or tools |
-| `rag` | `quiz/solvers/rag.py` | Writes a Wikipedia query, retrieves ranked passages (BM25 or dense), answers with evidence |
-| `agent` | `quiz/solvers/agent.py` | A `dspy.ReAct` loop with Wikipedia, Wikidata, calculator, equation and signed-add tools |
+| `rag` | `quiz/solvers/rag.py` | Writes a Wikipedia query, retrieves ranked passages online, answers with evidence |
+| `offline_rag` | `quiz/solvers/offline_rag.py` | Same fixed-RAG loop, but retrieves from the local Simple English Wikipedia index |
+| `wikipedia` | `quiz/solvers/wikipedia.py` | Plans and repeats Wikipedia/Wikidata lookups, answering from accumulated evidence |
+| `calculator` | `quiz/solvers/calculator.py` | Calculator, equation, signed-integer and formula checks over numeric options |
+| `agreement` | `quiz/solvers/agreement.py` | Re-asks with rotated options and keeps only a stable answer |
+| `agent` | `quiz/solvers/agent.py` | A `dspy.ReAct` loop with online Wikipedia/Wikidata, offline RAG, calculator, equation and signed-add tools |
+| `notebook` | `quiz/solvers/notebook.py` | The final notebook pipeline: provisional answer, repeated search, calculation refinement, option-order agreement |
 
-The RAG pipeline lives in `quiz/rag/`. `bm25.py` and `dense.py` are general
+The tool-using solvers mirror the final `Quiz_Agent_Final.ipynb`: an initial
+answer, a planner that chooses a Wikipedia/Wikidata/calculator action, repeated
+lookups with different queries, numeric option matching, signed-representation
+checks, formula checks, and the rotated-option agreement test. They are separate
+modules so each strategy can also be evaluated on its own.
+
+The online RAG pipeline lives in `quiz/rag/`. `bm25.py` and `dense.py` are general
 index/search backends (`BM25Index` / `DenseIndex`, plus `index()` and `search()`
 helpers); `retriever.py` composes them with Wikipedia article fetching, chunking
 and optional cross-encoder reranking.
 
-BM25 is the default and needs no extra dependencies. For dense embedding search:
+The offline implementation from the `rag-local` branch lives in `quiz/rag/offline/`.
+It builds a chunk corpus from Simple English Wikipedia, then loads a BM25, dense
+or hybrid index without network access:
+
+```bash
+pip install -e ".[offline]"          # bm25s + PyStemmer
+python scripts/build_corpus.py       # data/corpus/simplewiki.jsonl
+python scripts/build_index.py        # data/index/bm25_simplewiki
+# optional dense index: pip install -e ".[dense]"
+# python scripts/build_dense_index.py
+```
+
+```bash
+export QUIZ_OFFLINE_RETRIEVER=bm25   # bm25, dense or hybrid
+export QUIZ_OFFLINE_BM25_INDEX=data/index/bm25_simplewiki
+export QUIZ_OFFLINE_PASSAGES=5
+```
+
+`quiz.rag.offline.SearchTool` wraps any offline retriever, and `quiz/tools.py`
+exposes it as the `offline_rag` tool. Select agent tools explicitly with
+`--tools offline_rag` or `--tools wikipedia,wikidata,offline_rag`.
+
+Online BM25 is the default and needs no extra dependencies. For online dense
+embedding search:
 
 ```bash
 pip install -e ".[dense]"
@@ -67,12 +109,41 @@ Tools are plain functions exposed as `dspy.Tool` objects in `quiz/tools.py`.
 ```bash
 python -m quiz.evaluate --solver baseline --limit 20
 python -m quiz.evaluate --solver rag --limit 50 --threads 4 --table
+python -m quiz.evaluate --solver offline_rag --limit 20
+python -m quiz.evaluate --solver wikipedia --limit 20
+python -m quiz.evaluate --solver calculator --limit 20
+python -m quiz.evaluate --solver agreement --limit 20
+python -m quiz.evaluate --solver notebook --all
 python -m quiz.evaluate --solver agent --all
+python -m quiz.evaluate --solver agent --tools offline_rag --all
+python -m quiz.evaluate --solver agent --tools wikipedia,wikidata,offline_rag --all
 ```
 
+For `agent`, `wikipedia` and `notebook`, `--max-iters` controls the number of
+tool turns or search rounds. `--tools` restricts the agent to a comma-separated
+subset of `wikipedia`, `wikidata`, `calculator`, `check_equation`, `signed_add`
+and `offline_rag`. Use `--offline-method`, `--offline-index` and
+`--offline-dense-index` to override the offline index configuration.
+
+### Experiment presets
+
+`quiz.experiments` defines the comparisons used by the notebook so they can also
+be run from a shell or imported into another script:
+
+```bash
+python -m quiz.experiments --list
+python -m quiz.experiments --experiment agent_offline_rag --all
+python -m quiz.experiments --experiment agent_offline_and_wikipedia --limit 50
+```
+
+The presets cover the offline-only agent, the online-only agent, both retrieval
+tools, calculation-only tools, the `wikipedia` solver and the `offline_rag`
+solver. `run_experiment` is the reusable Python entry point.
+
 Each run writes `metrics/<solver>_<timestamp>.json` with the summary and per-question
-results. MLflow logs the accuracy and DSPy traces to a local SQLite database
-(`mlflow.db`) by default. Inspect them with:
+results. MLflow logs overall and per-category accuracy, tags the run with the
+categories, and stores DSPy traces in a local SQLite database (`mlflow.db`) by
+default. Inspect them with:
 
 ```bash
 mlflow ui --backend-store-uri sqlite:///mlflow.db
@@ -112,7 +183,10 @@ jupyter lab vllm_evaluate.ipynb
 ```
 
 Set `START_SERVER = False` in the notebook to reuse an endpoint that is already
-running. The server log is written to `data/vllm_server.log`.
+running. The server log is written to `data/vllm_server.log`. The experiment
+cells run the offline-only agent, the online-only agent, both retrieval tools,
+calculation-only tools, the `wikipedia` solver and the `offline_rag` solver
+through the same `quiz.experiments` presets as the CLI.
 
 ## Play a round
 
@@ -138,10 +212,12 @@ quiz/
   client/      HTTPS and local quiz clients (unchanged)
   data.py      JSONL -> dspy.Example
   evaluate.py  dspy.Evaluate CLI + MLflow
+  experiments.py named solver/tool configurations for ablations
   lm.py        dspy.LM setup from environment variables
   metrics/     metric functions for dspy.Evaluate
   play.py      live game loop
-  rag/         Wikipedia fetching, BM25/dense indexes, chunking, reranker
-  solvers/     baseline, RAG and tool-using DSPy modules
-  tools.py     dspy.Tool definitions (Wikipedia, Wikidata, calculator, ...)
+  rag/         online Wikipedia fetching plus general BM25/dense indexes
+  rag/offline/ local corpus, BM25/dense/hybrid retrievers and SearchTool
+  solvers/     baseline, online/offline RAG, repeated-search, calculator, agreement, ReAct and full-notebook modules
+  tools.py     deterministic calculator/formula checks, offline search and dspy.Tool definitions
 ```
