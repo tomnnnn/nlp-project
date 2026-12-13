@@ -197,10 +197,12 @@ pip install -e ".[vllm]"
 jupyter lab vllm_evaluate.ipynb
 ```
 
-Set `START_SERVER = False` in the notebook to reuse an endpoint that is already
-running. The server log is written to `data/vllm_server.log`. Each experiment
-cell builds its solver explicitly, so the solver name and tool list are visible
-where the run is configured.
+The first cell contains every notebook setting: model, server, decoding,
+evaluation, online retrieval and offline index/passages. No environment variables
+or config reloads are needed. Set `START_SERVER = False` to reuse an endpoint that
+is already running. The server log is written to `data/vllm_server.log`. Each
+experiment cell builds its solver explicitly, so the solver name and tool list are
+visible where the run is configured.
 
 ## Play a round
 

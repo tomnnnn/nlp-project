@@ -61,6 +61,11 @@ tool call. If the log reports a truncated LM response, raise it and the server's
 context length. The `agent` solver also falls back to a direct answer if a ReAct
 turn fails.
 
+`vllm_evaluate.ipynb` does not use these environment variables. Its first cell
+sets `LM_MODEL`, `API_BASE`, `TEMPERATURE`, `MAX_TOKENS`, `DISABLE_THINKING` and
+the retrieval settings explicitly; each experiment cell then sets its own solver
+and tool subset.
+
 ### Agent tool subsets from Python
 
 ```python

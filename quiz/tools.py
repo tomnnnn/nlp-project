@@ -568,13 +568,25 @@ def _retriever() -> WikipediaRetriever:
     return _default_retriever
 
 
-def wikipedia_search(query: str) -> str:
-    """Search English Wikipedia and return the most relevant passages."""
+def _wikipedia_search(query: str, retriever: WikipediaRetriever | None = None) -> str:
     try:
-        context = _retriever().context(query)
+        context = (retriever or _retriever()).context(query)
     except (requests.RequestException, RuntimeError, ValueError) as error:
         return f"Wikipedia lookup failed: {error}"
     return context or f"No Wikipedia passages found for {query!r}."
+
+
+def wikipedia_search(query: str) -> str:
+    """Search English Wikipedia and return the most relevant passages."""
+    return _wikipedia_search(query)
+
+
+def _wikipedia_tool(retriever: WikipediaRetriever | None):
+    def search(query: str) -> str:
+        """Search English Wikipedia online and return relevant passages."""
+        return _wikipedia_search(query, retriever)
+
+    return search
 
 
 def _parse_numeric_options(text: str) -> list[tuple[int, float, float, str]]:
@@ -608,15 +620,21 @@ def signed_add(bits: int, left: str, right: str) -> str:
     return json.dumps(signed_add_result(bits, left, right))
 
 
-def _offline_search(query: str, retriever=None) -> str:
+def _offline_search(
+    query: str,
+    retriever=None,
+    *,
+    passages: int | None = None,
+    max_chars: int | None = None,
+) -> str:
+    passages = config.OFFLINE_PASSAGES if passages is None else passages
+    max_chars = config.OFFLINE_MAX_CHARS if max_chars is None else max_chars
     try:
-        results = (retriever or get_offline_retriever()).search(
-            query, k=config.OFFLINE_PASSAGES
-        )
+        results = (retriever or get_offline_retriever()).search(query, k=passages)
     except Exception as error:  # a missing index must not lose a live question
         return f"Offline RAG lookup failed: {error}"
     return (
-        format_chunks(results, config.OFFLINE_MAX_CHARS)
+        format_chunks(results, max_chars)
         or f"No offline passages found for {query!r}."
     )
 
@@ -626,10 +644,12 @@ def offline_rag_search(query: str) -> str:
     return _offline_search(query)
 
 
-def _offline_tool(retriever):
+def _offline_tool(retriever, passages: int | None, max_chars: int | None):
     def search(query: str) -> str:
         """Search the local Simple English Wikipedia index for relevant passages."""
-        return _offline_search(query, retriever)
+        return _offline_search(
+            query, retriever, passages=passages, max_chars=max_chars
+        )
 
     return search
 
@@ -677,12 +697,16 @@ TOOL_DESCRIPTIONS = {
 def make_tools(
     names: list[str] | tuple[str, ...] | None = None,
     *,
+    wiki_retriever: WikipediaRetriever | None = None,
     offline_retriever=None,
+    offline_passages: int | None = None,
+    offline_max_chars: int | None = None,
 ) -> list["dspy.Tool"]:
     """Create the requested tools for ``dspy.ReAct``.
 
     ``names`` selects tool subsets for experiments, e.g. ``["offline_rag"]`` or
     ``["wikipedia", "wikidata"]``. The default is every tool in ``TOOL_NAMES``.
+    Explicit retrievers and passage limits override the ``QUIZ_*`` defaults.
     """
     import dspy
 
@@ -694,7 +718,6 @@ def make_tools(
         )
 
     implementations = {
-        "wikipedia": wikipedia_search,
         "wikidata": wikidata_facts,
         "calculator": calculator,
         "check_equation": check_equation,
@@ -703,11 +726,11 @@ def make_tools(
     tools = []
     for name in selected:
         if name == "offline_rag":
-            function = (
-                offline_rag_search
-                if offline_retriever is None
-                else _offline_tool(offline_retriever)
+            function = _offline_tool(
+                offline_retriever, offline_passages, offline_max_chars
             )
+        elif name == "wikipedia":
+            function = _wikipedia_tool(wiki_retriever)
         else:
             function = implementations[name]
         tools.append(dspy.Tool(function, name=name, desc=TOOL_DESCRIPTIONS[name]))

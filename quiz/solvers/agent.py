@@ -35,14 +35,23 @@ class AgentSolver(dspy.Module):
         self,
         tools: list[dspy.Tool] | None = None,
         tool_names: Sequence[str] | None = None,
+        wiki_retriever=None,
         offline_retriever=None,
+        offline_passages: int | None = None,
+        offline_max_chars: int | None = None,
         max_iters: int = config.MAX_ITERS,
         fallback: dspy.Module | None = None,
     ):
         super().__init__()
         self.max_iters = max_iters
         if tools is None:
-            tools = make_tools(tool_names, offline_retriever=offline_retriever)
+            tools = make_tools(
+                tool_names,
+                wiki_retriever=wiki_retriever,
+                offline_retriever=offline_retriever,
+                offline_passages=offline_passages,
+                offline_max_chars=offline_max_chars,
+            )
         self.tools = tools
         self.fallback = fallback or BaselineSolver()
         self.answer = dspy.ReAct(

@@ -14,24 +14,36 @@ import dspy
 from quiz import config
 
 
-def build_lm(model: str | None = None, **overrides: Any) -> dspy.LM:
-    """Create the LM from ``QUIZ_*`` environment variables.
+def build_lm(
+    model: str | None = None,
+    *,
+    api_base: str | None = None,
+    api_key: str | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    disable_thinking: bool | None = None,
+    **overrides: Any,
+) -> dspy.LM:
+    """Create the LM.
 
-    ``model`` is a LiteLLM model string, e.g. ``"openai/Qwen/Qwen3.5-9B"`` or
-    ``"openai/gpt-4o-mini"``. Extra keyword arguments go to ``dspy.LM``.
+    Explicit arguments win; omitted values are read from ``QUIZ_*`` so the CLI
+    still works without extra plumbing. ``model`` is a LiteLLM model string,
+    e.g. ``"openai/Qwen/Qwen3.5-9B"`` or ``"openai/gpt-4o-mini"``.
     """
     kwargs: dict[str, Any] = {
-        "temperature": config.TEMPERATURE,
-        "max_tokens": config.MAX_TOKENS,
-        "api_key": config.API_KEY,
+        "temperature": config.TEMPERATURE if temperature is None else temperature,
+        "max_tokens": config.MAX_TOKENS if max_tokens is None else max_tokens,
+        "api_key": config.API_KEY if api_key is None else api_key,
     }
     if "model_type" in inspect.signature(dspy.LM).parameters:
         # vLLM and most OpenAI-compatible servers expose /chat/completions.
         kwargs["model_type"] = "chat"
-    if config.API_BASE:
-        kwargs["api_base"] = config.API_BASE
+    base = config.API_BASE if api_base is None else api_base
+    if base:
+        kwargs["api_base"] = base
     kwargs.update(overrides)
-    if config.DISABLE_THINKING:
+    thinking = config.DISABLE_THINKING if disable_thinking is None else disable_thinking
+    if thinking:
         extra_body = kwargs.setdefault("extra_body", {})
         template_kwargs = extra_body.setdefault("chat_template_kwargs", {})
         template_kwargs.setdefault("enable_thinking", False)

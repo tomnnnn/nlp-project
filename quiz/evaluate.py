@@ -47,9 +47,13 @@ class _GuardedSolver(dspy.Module):
             )
 
 
-def setup_mlflow(experiment: str | None = None) -> None:
+def setup_mlflow(
+    experiment: str | None = None,
+    *,
+    tracking_uri: str | None = None,
+) -> None:
     """Use a local SQLite store by default and enable DSPy autologging."""
-    mlflow.set_tracking_uri(config.MLFLOW_TRACKING_URI)
+    mlflow.set_tracking_uri(tracking_uri or config.MLFLOW_TRACKING_URI)
     mlflow.set_experiment(experiment or config.MLFLOW_EXPERIMENT)
     try:
         mlflow.dspy.autolog(log_traces=True, log_evals=True)
@@ -164,7 +168,11 @@ def run_evaluation(
     display_table: bool = False,
     output: str | Path | None = None,
     max_iters: int | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    disable_thinking: bool | None = None,
     mlflow_experiment: str | None = None,
+    mlflow_tracking_uri: str | None = None,
     mlflow_run_name: str | None = None,
     no_mlflow: bool = False,
 ) -> tuple[dspy.evaluate.EvaluationResult, dict, Path]:
@@ -185,16 +193,17 @@ def run_evaluation(
             output=output,
         )
 
-    setup_mlflow(mlflow_experiment)
+    setup_mlflow(mlflow_experiment, tracking_uri=mlflow_tracking_uri)
+    thinking = config.DISABLE_THINKING if disable_thinking is None else disable_thinking
     params = {
         "solver": solver_name,
         "model": model or config.MODEL,
         "data": data,
         "questions": len(examples),
         "threads": threads,
-        "temperature": config.TEMPERATURE,
-        "max_tokens": config.MAX_TOKENS,
-        "disable_thinking": "1" if config.DISABLE_THINKING else "0",
+        "temperature": config.TEMPERATURE if temperature is None else temperature,
+        "max_tokens": config.MAX_TOKENS if max_tokens is None else max_tokens,
+        "disable_thinking": "1" if thinking else "0",
     }
     if max_iters is not None:
         params["max_iters"] = max_iters
