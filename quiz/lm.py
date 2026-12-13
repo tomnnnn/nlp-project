@@ -31,6 +31,10 @@ def build_lm(model: str | None = None, **overrides: Any) -> dspy.LM:
     if config.API_BASE:
         kwargs["api_base"] = config.API_BASE
     kwargs.update(overrides)
+    if config.DISABLE_THINKING:
+        extra_body = kwargs.setdefault("extra_body", {})
+        template_kwargs = extra_body.setdefault("chat_template_kwargs", {})
+        template_kwargs.setdefault("enable_thinking", False)
     return dspy.LM(model or config.MODEL, **kwargs)
 
 

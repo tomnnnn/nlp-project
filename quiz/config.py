@@ -26,6 +26,12 @@ API_KEY = os.environ.get("QUIZ_API_KEY") or os.environ.get("OPENAI_API_KEY") or 
 TEMPERATURE = float(os.environ.get("QUIZ_TEMPERATURE", "0"))
 MAX_TOKENS = int(os.environ.get("QUIZ_MAX_TOKENS", "512"))
 MAX_ITERS = int(os.environ.get("QUIZ_MAX_ITERS", "6"))
+# Qwen-style local models put reasoning before the structured ReAct output.
+# The DSPy XML adapter expects a leading <think> tag, so a bare </think> from
+# vLLM breaks tool-call parsing. Disable thinking for these models.
+DISABLE_THINKING = os.environ.get("QUIZ_DISABLE_THINKING", "0").lower() in {
+    "1", "true", "yes",
+}
 
 # --- MLflow ----------------------------------------------------------------
 

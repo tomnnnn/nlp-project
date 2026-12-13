@@ -43,6 +43,17 @@ export QUIZ_API_KEY=EMPTY
 Hosted models work too, for example `QUIZ_MODEL=openai/gpt-4o-mini`.
 `QUIZ_TEMPERATURE` defaults to `0` and `QUIZ_MAX_TOKENS` to `512`.
 
+For Qwen3/Qwen3.5 on vLLM, disable the thinking block so DSPy's ReAct XML
+parser receives clean tool-call output:
+
+```bash
+export QUIZ_DISABLE_THINKING=1
+```
+
+The vLLM notebook sets this by default (`DISABLE_THINKING = True`). If the agent
+still gets a malformed ReAct turn, it logs the parse failure and falls back to a
+direct answer instead of losing the question.
+
 ## Solvers
 
 All solvers take one input, `question`, formatted as the question text followed by
@@ -125,20 +136,20 @@ subset of `wikipedia`, `wikidata`, `calculator`, `check_equation`, `signed_add`
 and `offline_rag`. Use `--offline-method`, `--offline-index` and
 `--offline-dense-index` to override the offline index configuration.
 
-### Experiment presets
+### Tool subsets
 
-`quiz.experiments` defines the comparisons used by the notebook so they can also
-be run from a shell or imported into another script:
+The agent experiments are just explicit `build_solver` calls, so the solver and
+its tools are visible in the notebook cell:
 
-```bash
-python -m quiz.experiments --list
-python -m quiz.experiments --experiment agent_offline_rag --all
-python -m quiz.experiments --experiment agent_offline_and_wikipedia --limit 50
+```python
+build_solver("agent", tool_names=["offline_rag"], max_iters=6)
+build_solver("agent", tool_names=["wikipedia", "wikidata"], max_iters=6)
+build_solver(
+    "agent",
+    tool_names=["wikipedia", "wikidata", "offline_rag"],
+    max_iters=6,
+)
 ```
-
-The presets cover the offline-only agent, the online-only agent, both retrieval
-tools, calculation-only tools, the `wikipedia` solver and the `offline_rag`
-solver. `run_experiment` is the reusable Python entry point.
 
 Each run writes `metrics/<solver>_<timestamp>.json` with the summary and per-question
 results. MLflow logs overall and per-category accuracy, tags the run with the
@@ -183,10 +194,9 @@ jupyter lab vllm_evaluate.ipynb
 ```
 
 Set `START_SERVER = False` in the notebook to reuse an endpoint that is already
-running. The server log is written to `data/vllm_server.log`. The experiment
-cells run the offline-only agent, the online-only agent, both retrieval tools,
-calculation-only tools, the `wikipedia` solver and the `offline_rag` solver
-through the same `quiz.experiments` presets as the CLI.
+running. The server log is written to `data/vllm_server.log`. Each experiment
+cell builds its solver explicitly, so the solver name and tool list are visible
+where the run is configured.
 
 ## Play a round
 
@@ -212,7 +222,6 @@ quiz/
   client/      HTTPS and local quiz clients (unchanged)
   data.py      JSONL -> dspy.Example
   evaluate.py  dspy.Evaluate CLI + MLflow
-  experiments.py named solver/tool configurations for ablations
   lm.py        dspy.LM setup from environment variables
   metrics/     metric functions for dspy.Evaluate
   play.py      live game loop

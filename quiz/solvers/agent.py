@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Sequence
 
 import dspy
 
 from quiz import config
 from quiz.solvers.base import AnswerQuestion
+from quiz.solvers.baseline import BaselineSolver
 from quiz.tools import make_tools
+
+logger = logging.getLogger(__name__)
 
 
 class AgentSolver(dspy.Module):
@@ -25,12 +29,14 @@ class AgentSolver(dspy.Module):
         tool_names: Sequence[str] | None = None,
         offline_retriever=None,
         max_iters: int = config.MAX_ITERS,
+        fallback: dspy.Module | None = None,
     ):
         super().__init__()
         self.max_iters = max_iters
         if tools is None:
             tools = make_tools(tool_names, offline_retriever=offline_retriever)
         self.tools = tools
+        self.fallback = fallback or BaselineSolver()
         self.answer = dspy.ReAct(
             AnswerQuestion,
             tools=tools,
@@ -38,4 +44,14 @@ class AgentSolver(dspy.Module):
         )
 
     def forward(self, question: str):
-        return self.answer(question=question)
+        try:
+            return self.answer(question=question)
+        except Exception as error:
+            # A malformed ReAct turn should not throw away an otherwise valid
+            # question. Answer directly, without tools, as a last resort.
+            logger.warning(
+                "ReAct failed (%s: %s); answering directly instead.",
+                type(error).__name__,
+                error,
+            )
+            return self.fallback(question=question)

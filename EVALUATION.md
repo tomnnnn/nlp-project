@@ -54,28 +54,32 @@ pipeline. `--max-iters` controls tool turns or search rounds for `agent`,
 `wikipedia` and `notebook`. `--threads` controls `dspy.Evaluate`'s worker count.
 The default is 1, which is the safest choice for a single local vLLM instance.
 
-### Experiment presets
+For Qwen3/Qwen3.5 on vLLM, set `QUIZ_DISABLE_THINKING=1`. Without it, the model's
+thinking block can end with a bare `</think>` that DSPy's ReAct XML parser rejects.
+The `agent` solver also falls back to a direct answer if a ReAct turn fails.
 
-`quiz.experiments` contains the same named configurations used by
-`vllm_evaluate.ipynb`:
-
-```bash
-python -m quiz.experiments --list
-python -m quiz.experiments --experiment agent_offline_rag --all
-python -m quiz.experiments --experiment agent_offline_and_wikipedia --limit 50
-```
-
-From Python, use `run_experiment`:
+### Agent tool subsets from Python
 
 ```python
 from quiz.data import load_examples
-from quiz.experiments import run_experiment
+from quiz.evaluate import run_evaluation
+from quiz.lm import configure
+from quiz.solvers import build_solver
 
+configure()
 examples = load_examples("data/eval/dev.jsonl", limit=20)
-result, summary, path = run_experiment(
-    "agent_calculator",
+
+solver = build_solver(
+    "agent",
+    tool_names=["wikipedia", "wikidata", "offline_rag"],
+    max_iters=6,
+)
+result, summary, path = run_evaluation(
+    solver,
     examples,
+    solver_name="agent_retrieval_tools",
     data="data/eval/dev.jsonl",
+    max_iters=6,
     no_mlflow=True,
 )
 ```
