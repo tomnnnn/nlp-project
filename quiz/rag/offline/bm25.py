@@ -29,7 +29,14 @@ TAGS_FILE = "tags.json"  # tag -> positions of the chunks that have it (for the 
 
 def _stemmer():
     """English stemmer: 'directed', 'directing', 'director' -> 'direct'."""
-    import Stemmer
+    try:
+        import Stemmer
+    except ModuleNotFoundError as error:
+        raise ModuleNotFoundError(
+            "BM25 stemming needs PyStemmer, which is an optional dependency. "
+            "Install it with `pip install PyStemmer` or "
+            '`pip install -e ".[offline]"`, then rebuild the index.'
+        ) from error
     return Stemmer.Stemmer("english")
 
 
