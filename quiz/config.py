@@ -24,7 +24,9 @@ MODEL = os.environ.get("QUIZ_MODEL", "openai/Qwen/Qwen3.5-9B")
 API_BASE = os.environ.get("QUIZ_API_BASE") or os.environ.get("OPENAI_BASE_URL")
 API_KEY = os.environ.get("QUIZ_API_KEY") or os.environ.get("OPENAI_API_KEY") or "EMPTY"
 TEMPERATURE = float(os.environ.get("QUIZ_TEMPERATURE", "0"))
-MAX_TOKENS = int(os.environ.get("QUIZ_MAX_TOKENS", "512"))
+# A ReAct turn needs room for its thought and the submit call; direct solvers
+# still stop after a short answer and do not use the whole budget.
+MAX_TOKENS = int(os.environ.get("QUIZ_MAX_TOKENS", "2048"))
 MAX_ITERS = int(os.environ.get("QUIZ_MAX_ITERS", "6"))
 # Qwen-style local models put reasoning before the structured ReAct output.
 # The DSPy XML adapter expects a leading <think> tag, so a bare </think> from

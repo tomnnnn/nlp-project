@@ -14,6 +14,14 @@ from quiz.tools import make_tools
 
 logger = logging.getLogger(__name__)
 
+# ReAct turns are free-form, unlike the short final answer. Ask for a compact
+# thought so a turn does not spend the whole token budget before calling a tool.
+ReActAnswer = AnswerQuestion.append_instructions(
+    "In each turn, keep `next_thought` to at most two sentences. Do not restate "
+    "the question or the options. Call a tool when evidence is missing; when the "
+    "answer is ready, call `submit` with exactly one option ID."
+)
+
 
 class AgentSolver(dspy.Module):
     """Let the LM decide when to search, calculate, or simply answer.
@@ -38,7 +46,7 @@ class AgentSolver(dspy.Module):
         self.tools = tools
         self.fallback = fallback or BaselineSolver()
         self.answer = dspy.ReAct(
-            AnswerQuestion,
+            ReActAnswer,
             tools=tools,
             max_iters=max_iters,
         )

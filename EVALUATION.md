@@ -56,7 +56,10 @@ The default is 1, which is the safest choice for a single local vLLM instance.
 
 For Qwen3/Qwen3.5 on vLLM, set `QUIZ_DISABLE_THINKING=1`. Without it, the model's
 thinking block can end with a bare `</think>` that DSPy's ReAct XML parser rejects.
-The `agent` solver also falls back to a direct answer if a ReAct turn fails.
+The default `QUIZ_MAX_TOKENS` is `2048`, enough for one ReAct thought plus its
+tool call. If the log reports a truncated LM response, raise it and the server's
+context length. The `agent` solver also falls back to a direct answer if a ReAct
+turn fails.
 
 ### Agent tool subsets from Python
 

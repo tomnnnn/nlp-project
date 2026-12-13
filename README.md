@@ -41,7 +41,9 @@ export QUIZ_API_KEY=EMPTY
 ```
 
 Hosted models work too, for example `QUIZ_MODEL=openai/gpt-4o-mini`.
-`QUIZ_TEMPERATURE` defaults to `0` and `QUIZ_MAX_TOKENS` to `512`.
+`QUIZ_TEMPERATURE` defaults to `0` and `QUIZ_MAX_TOKENS` to `2048`. The larger
+token budget leaves room for a ReAct thought plus its tool call; the direct
+solvers still stop after a short answer.
 
 For Qwen3/Qwen3.5 on vLLM, disable the thinking block so DSPy's ReAct XML
 parser receives clean tool-call output:
@@ -51,8 +53,10 @@ export QUIZ_DISABLE_THINKING=1
 ```
 
 The vLLM notebook sets this by default (`DISABLE_THINKING = True`). If the agent
-still gets a malformed ReAct turn, it logs the parse failure and falls back to a
-direct answer instead of losing the question.
+still gets a malformed or truncated ReAct turn, it logs the failure and falls
+back to a direct answer instead of losing the question. Raise
+`QUIZ_MAX_TOKENS` (and the server's `--max-model-len`) if the log says the LM
+response was truncated.
 
 ## Solvers
 

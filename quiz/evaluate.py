@@ -192,6 +192,9 @@ def run_evaluation(
         "data": data,
         "questions": len(examples),
         "threads": threads,
+        "temperature": config.TEMPERATURE,
+        "max_tokens": config.MAX_TOKENS,
+        "disable_thinking": "1" if config.DISABLE_THINKING else "0",
     }
     if max_iters is not None:
         params["max_iters"] = max_iters
