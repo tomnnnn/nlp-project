@@ -13,6 +13,7 @@ import argparse
 import json
 import logging
 import re
+import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -140,10 +141,15 @@ def evaluate(
         display_table=display_table,
         max_errors=len(examples),
     )
+    started = time.perf_counter()
     result = evaluator(_GuardedSolver(solver))
+    elapsed = time.perf_counter() - started
 
     rows = [_row(example, prediction, score) for example, prediction, score in result.results]
     summary = _summary(rows, solver_name, data, model or config.MODEL)
+    summary["seconds"] = elapsed
+    summary["seconds_per_question"] = elapsed / len(rows) if rows else 0.0
+    summary["questions_per_second"] = len(rows) / elapsed if elapsed else 0.0
 
     if output is None:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -221,6 +227,9 @@ def run_evaluation(
             output=output,
         )
         mlflow.log_metric("accuracy", summary["accuracy"])
+        mlflow.log_metric("seconds", summary["seconds"])
+        mlflow.log_metric("seconds_per_question", summary["seconds_per_question"])
+        mlflow.log_metric("questions_per_second", summary["questions_per_second"])
         for category, group in summary["by_category"].items():
             key = re.sub(r"[^0-9A-Za-z_]", "_", category)
             mlflow.log_metric(f"accuracy_{key}", group["accuracy"])

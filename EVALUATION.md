@@ -62,9 +62,12 @@ context length. The `agent` solver also falls back to a direct answer if a ReAct
 turn fails.
 
 `vllm_evaluate.ipynb` does not use these environment variables. Its first cell
-sets `LM_MODEL`, `API_BASE`, `TEMPERATURE`, `MAX_TOKENS`, `DISABLE_THINKING` and
-the retrieval settings explicitly; each experiment cell then sets its own solver
-and tool subset.
+sets both model IDs, `API_BASE`, `TEMPERATURE`, `MAX_TOKENS`,
+`DISABLE_THINKING` and the retrieval settings explicitly; each experiment cell
+then sets its own solver and tool subset. The notebook also has one section per
+model (Qwen3.5 2B and 9B). Each section runs every individual solver plus the
+agent tool ablations and reports accuracy and wall-clock speed in one table,
+then stops the server it started. The final section compares the two models.
 
 ### Agent tool subsets from Python
 
@@ -135,6 +138,9 @@ Every run writes one JSON file to `metrics/`:
     "questions": 20,
     "correct": 13,
     "accuracy": 0.65,
+    "seconds": 84.2,
+    "seconds_per_question": 4.21,
+    "questions_per_second": 0.238,
     "by_category": {"ancient_history": {"questions": 4, "correct": 3, "accuracy": 0.75}}
   },
   "rows": [
@@ -158,8 +164,9 @@ returns them.
 MLflow logging is on by default. The store is a local SQLite database
 (`mlflow.db`) unless `MLFLOW_TRACKING_URI` is set, and the experiment is `quiz`
 unless `MLFLOW_EXPERIMENT` is set. `mlflow.dspy.autolog` records DSPy traces and
-evaluation events, while the runner logs the accuracy, parameters and the metrics
-JSON as an artifact.
+evaluation events, while the runner logs the accuracy, wall-clock timing
+(`seconds`, `seconds_per_question`, `questions_per_second`), parameters and the
+metrics JSON as an artifact.
 
 ```bash
 mlflow ui --backend-store-uri sqlite:///mlflow.db

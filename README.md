@@ -189,20 +189,26 @@ result, summary, metrics_path = run_evaluation(
 ### Local vLLM notebook
 
 `vllm_evaluate.ipynb` starts a local vLLM server, points the framework at it, and
-runs the evaluation with the solver selected in the first cell. It is intended for
-a Linux/CUDA machine:
+runs the evaluation suite. It is intended for a Linux/CUDA machine:
 
 ```bash
 pip install -e ".[vllm]"
 jupyter lab vllm_evaluate.ipynb
 ```
 
-The first cell contains every notebook setting: model, server, decoding,
-evaluation, online retrieval and offline index/passages. No environment variables
-or config reloads are needed. Set `START_SERVER = False` to reuse an endpoint that
-is already running. The server log is written to `data/vllm_server.log`. Each
-experiment cell builds its solver explicitly, so the solver name and tool list are
-visible where the run is configured.
+The first cell contains every notebook setting: both model IDs, server,
+decoding, evaluation, online retrieval and offline index/passages. No environment
+variables or config reloads are needed. Set `START_SERVER = False` to reuse an
+endpoint that is already serving the selected model. The server log is written to
+`data/vllm_server.log`. Each experiment cell builds its solver explicitly, so the
+solver name and tool list are visible where the run is configured.
+
+There is one comparison section for Qwen3.5 2B and one for Qwen3.5 9B. Each runs
+every individual solver (`baseline`, `rag`, `offline_rag`, `wikipedia`,
+`calculator`, `agreement`, `notebook`) and the agent tool ablations, then reports
+accuracy and wall-clock inference speed. The server is restarted when the model
+changes; `seconds_per_question` includes retrieval and tool time. The final
+section pivots accuracy and `seconds_per_question` by solver and model.
 
 ## Play a round
 
