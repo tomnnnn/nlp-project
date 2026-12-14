@@ -4,21 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nlp-project"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.10"
 dependencies = [
-    "dspy>=3.0",
-    "mlflow>=3.0",
+    "beautifulsoup4>=4.12",
     "numpy>=1.23",
     "requests>=2.31",
 ]
 
 [project.optional-dependencies]
-offline = ["bm25s", "PyStemmer"]
-dense = ["sentence-transformers"]
-rerank = ["torch", "transformers"]
-vllm = ["vllm"]
-voice = ["numpy", "librosa", "scipy", "torch", "transformers"]
+# Direct Hugging Face inference backend used by the quiz agent.
+model = ["torch", "transformers", "lmformatenforcer"]
+# Benchmark and report notebook.
+eval = ["pandas", "jupyterlab"]
+# Whisper transcription for voice questions.
+voice = ["scipy"]
 
 [project.scripts]
 quiz-evaluate = "quiz.evaluate:main"

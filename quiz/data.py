@@ -1,105 +1,76 @@
-"""Load labelled quiz questions as DSPy examples.
-
-The training/evaluation files contain the answer key; solvers only receive the
-formatted question. The example keeps ``answer`` and ``option_ids`` as labels.
-"""
+"""Read labelled quiz questions and build category-balanced evaluation samples."""
 from __future__ import annotations
 
 import json
-import re
+import random
 from collections import defaultdict
 from pathlib import Path
-from typing import Iterable
 
-import dspy
-
-from quiz.client.models import Option, Question
-
-_OPTION_LINE = re.compile(r"^\s*(-?\d+):\s?(.*)$")
-
-
-def format_question(text: str | None, options: Iterable) -> str:
-    """Render a question and its options as ``id: text`` lines."""
-    rendered = []
-    for option in options:
-        option_id = getattr(option, "id", None)
-        option_text = getattr(option, "text", None)
-        if option_id is None and isinstance(option, dict):
-            option_id = option["id"]
-            option_text = option.get("text")
-        rendered.append(f"{option_id}: {option_text or ''}".strip())
-    return f"{(text or '').strip()}\n\n" + "\n".join(rendered)
+__all__ = [
+    "load_questions",
+    "read_questions",
+    "stratified_sample",
+    "validate_questions",
+]
 
 
-def make_example(row: dict) -> dspy.Example:
-    """Convert one JSONL row into a DSPy example with only ``question`` as input."""
-    option_ids = tuple(int(option["id"]) for option in row["options"])
-    return dspy.Example(
-        id=row["id"],
-        category=row.get("category", "unknown"),
-        question=format_question(row["text"], row["options"]),
-        answer=int(row["answer"]),
-        option_ids=option_ids,
-    ).with_inputs("question")
-
-
-def parse_formatted_question(question: str) -> Question:
-    """Turn a solver input back into a typed question.
-
-    Solvers receive the formatted string that ``dspy.Example`` exposes. Some
-    tools (numeric option matching, formula checks) need the structured question,
-    so read the trailing ``id: text`` lines and use the rest as the question.
-    """
-    lines = question.strip("\n").split("\n")
-    options: list[Option] = []
-    split = len(lines)
-    for index in range(len(lines) - 1, -1, -1):
-        match = _OPTION_LINE.match(lines[index])
-        if match is None:
-            break
-        options.append(Option(id=int(match.group(1)), text=match.group(2).strip()))
-        split = index
-    if not options:
-        raise ValueError("The question has no 'id: text' option lines.")
-    options.reverse()
-    return Question(
-        id="",
-        category="unknown",
-        options=options,
-        text="\n".join(lines[:split]).strip(),
-    )
-
-
-def load_examples(path: str | Path, limit: int | None = 20) -> list[dspy.Example]:
-    """Read a JSONL file and optionally take a stratified sample.
-
-    A plain ``[:limit]`` would return only the first category because the files
-    are grouped by category. The sample instead round-robins across categories.
-    """
-    if limit is not None and limit < 1:
-        raise ValueError("limit must be positive, or None for all questions")
-
-    rows = [
+def read_questions(path: str | Path) -> list[dict]:
+    """Read a JSONL file of labelled questions."""
+    return [
         json.loads(line)
         for line in Path(path).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    if not rows:
-        raise ValueError(f"No questions found in {path}")
 
-    examples = [make_example(row) for row in rows]
-    if limit is None or limit >= len(examples):
-        return examples
 
-    groups: dict[str, list[dspy.Example]] = defaultdict(list)
-    for example in examples:
-        groups[example.category].append(example)
+def load_questions(data, *, allow_holdout: bool = False) -> tuple[list[dict], str]:
+    """Load questions from a path or an iterable.
 
-    selected: list[dspy.Example] = []
-    for index in range(max(len(group) for group in groups.values())):
-        for category in sorted(groups):
-            if index < len(groups[category]) and len(selected) < limit:
-                selected.append(groups[category][index])
-        if len(selected) == limit:
-            break
-    return selected
+    ``test.jsonl`` is treated as a frozen holdout and requires
+    ``allow_holdout=True``.  A bare filename that is not present in the current
+    directory is looked up under ``data/eval/``.
+    """
+    if isinstance(data, (str, Path)):
+        path = Path(data)
+        if path.name == "test.jsonl" and not allow_holdout:
+            raise ValueError("Set allow_holdout=True for a frozen test.jsonl run.")
+        if not path.is_file() and path == Path(path.name):
+            path = Path("data/eval") / path
+        return read_questions(path), path.stem
+    return list(data), "local_questions"
+
+
+def stratified_sample(
+    questions: list[dict],
+    limit: int | None,
+    *,
+    seed: int = 42,
+) -> list[dict]:
+    """Round-robin a sample across categories, preserving deterministic order."""
+    if limit is not None and limit < 1:
+        raise ValueError("Use a positive limit or None.")
+    groups: dict[str, list[dict]] = defaultdict(list)
+    rng = random.Random(seed)
+    for question in questions:
+        groups[question.get("category", question.get("kind", "all"))].append(question)
+    for group in groups.values():
+        rng.shuffle(group)
+    selected: list[dict] = []
+    for index in range(max(map(len, groups.values()))):
+        selected.extend(
+            group[index]
+            for _, group in sorted(groups.items())
+            if index < len(group)
+        )
+    return selected[:limit] if limit is not None else selected
+
+
+def validate_questions(questions: list[dict]) -> None:
+    """Check IDs and answer keys before an evaluation starts."""
+    if not questions or len({question["id"] for question in questions}) != len(questions):
+        raise ValueError("Provide questions with unique IDs.")
+    if any(
+        question["answer"] not in {option["id"] for option in question["options"]}
+        for question in questions
+    ):
+        raise ValueError("The answer key must refer to an option ID.")

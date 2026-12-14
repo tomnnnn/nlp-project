@@ -1,5 +1,7 @@
-# Python packages for the project
-dspy>=3.0
-mlflow>=3.0
+beautifulsoup4>=4.12
 numpy>=1.23
-requests
+requests>=2.31
+torch
+transformers
+lmformatenforcer
+pandas

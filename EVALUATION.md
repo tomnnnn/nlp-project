@@ -1,175 +1,132 @@
 # How evaluation works
 
-A **solver** is a DSPy module that answers one multiple-choice question. Evaluation
-uses `dspy.Evaluate`:
+The benchmark works on the same pipeline the live agent uses:
 
 ```text
-dev.jsonl -> dspy.Example -> solver(question=...) -> metric -> metrics/<run>.json
+dev.jsonl -> quiz.data -> quiz.solver.solve -> quiz.evaluate -> quiz_runs/*.jsonl
 ```
+
+`Quiz_Agent_Evaluation.ipynb` is the benchmark and report. It loads the model once,
+runs every selected solver variant, and displays the comparison tables.
 
 ## Data
 
-`quiz/data.py` reads a labelled JSONL file. Each row contains `id`, `category`,
-`text`, `options` (`[{"id", "text"}]`) and the correct `answer`. Only the formatted
-question is passed to the solver; `answer` and `option_ids` stay on the example as
-labels.
+A labelled JSONL row contains `id`, `category`, `text`, `options`
+(`[{"id", "text"}]`) and the correct `answer` (an option ID). The solver receives only
+`id`, `text` and `options`.
 
-`--limit N` does not simply take the first N rows, because the files are grouped by
-category. It round-robins across categories so a small run still covers the quiz.
+`quiz.data.load_questions` also treats `test.jsonl` as a frozen holdout: evaluating it
+requires an explicit `allow_holdout=True` / `--allow-holdout`.
+
+`LIMIT` / `--limit` takes a deterministic category-balanced sample instead of the first
+N rows, so a small run still covers every category.
+
+## Solver variants
+
+`quiz.config.VARIANTS` defines the versions compared by the benchmark:
+
+| Variant | Stops after |
+| --- | --- |
+| `baseline` | the initial direct answer |
+| `wikipedia` | planned Wikipedia/Wikidata search |
+| `calculator` | calculator/formula refinement |
+| `agreement` | rotated-option agreement (the complete pipeline) |
+| `dataset_lookup` | public lookup with a full-pipeline fallback |
+
+The worker also records `initial_prediction`, `v9_prediction`,
+`base_prediction` and the final `prediction`. The `agreement` run therefore reports
+all four stages without rerunning the pipeline for each stage.
 
 ## Metric
 
-The metric is `quiz.metrics.answer_accuracy`. It returns `1.0` only when the
-prediction is a valid option ID and equals the answer key. Invalid text, out-of-range
-IDs and exceptions score `0.0`. `quiz/evaluate.py` wraps the solver so an exception
-becomes an invalid prediction, so one broken question does not abort the whole run.
+The primary metric is exact option-ID accuracy: a prediction is correct only when it
+equals the labelled `answer`. Invalid predictions, errors and deadline expiries count
+as wrong. Statuses are reported separately so model failures are not hidden.
+
+For each variant the summary contains:
+
+- `questions`, `correct`, `accuracy_pct`;
+- `mean_seconds`, `p95_seconds`, `over_30s`;
+- `statuses` (`complete`, `deadline`, `error`);
+- `stages` (`initial`, `wikipedia`, `calculator`, `final`);
+- `by_category` (`[correct, questions]` per category);
+- for `agreement`: `fixed`, `regressed`, `baseline_correct`, `agreements`;
+- for `dataset_lookup`: hit/miss/ambiguous counts.
 
 ## Running
 
+The notebook is the recommended entry point:
+
 ```bash
-python -m quiz.evaluate --solver baseline --limit 20
-python -m quiz.evaluate --solver rag --limit 50 --threads 4 --table
-python -m quiz.evaluate --solver offline_rag --limit 20
-python -m quiz.evaluate --solver wikipedia --limit 20
-python -m quiz.evaluate --solver calculator --limit 20
-python -m quiz.evaluate --solver agreement --limit 20
-python -m quiz.evaluate --solver notebook --all --no-mlflow
-python -m quiz.evaluate --solver agent --all --no-mlflow
-python -m quiz.evaluate --solver agent --tools offline_rag --all --no-mlflow
-python -m quiz.evaluate --solver agent --tools wikipedia,wikidata,offline_rag --all
+pip install -e ".[model,eval]"
+jupyter lab Quiz_Agent_Evaluation.ipynb
 ```
 
-`--solver` is one of `baseline`, `rag`, `offline_rag`, `wikipedia`, `calculator`,
-`agreement`, `agent` or `notebook` (see `quiz/solvers/__init__.py`).
-`offline_rag` uses the local corpus from `quiz/rag/offline/`; build it with
-`scripts/build_corpus.py` and `scripts/build_index.py` first. `--tools` restricts
-the agent to a comma-separated subset of `wikipedia`, `wikidata`, `calculator`,
-`check_equation`, `signed_add` and `offline_rag`. The offline path can be
-overridden with `--offline-method bm25|dense|hybrid`, `--offline-index` and
-`--offline-dense-index`.
+Set `MODEL_ID`, `DATASETS`, `LIMIT` and `EVAL_VARIANTS` in the configuration cell.
+`dataset_lookup` is skipped automatically when `public_mmlu_arc.jsonl.gz` is missing.
 
-The search/calculator/agreement solvers mirror the final notebook: repeated
-Wikipedia search, calculator refinement, rotated-option agreement, and the full
-pipeline. `--max-iters` controls tool turns or search rounds for `agent`,
-`wikipedia` and `notebook`. `--threads` controls `dspy.Evaluate`'s worker count.
-The default is 1, which is the safest choice for a single local vLLM instance.
-
-For Qwen3/Qwen3.5 on vLLM, set `QUIZ_DISABLE_THINKING=1`. Without it, the model's
-thinking block can end with a bare `</think>` that DSPy's ReAct XML parser rejects.
-The default `QUIZ_MAX_TOKENS` is `2048`, enough for one ReAct thought plus its
-tool call. If the log reports a truncated LM response, raise it and the server's
-context length. The `agent` solver also falls back to a direct answer if a ReAct
-turn fails.
-
-`vllm_evaluate.ipynb` does not use these environment variables. Its first cell
-sets both model IDs, `API_BASE`, `TEMPERATURE`, `MAX_TOKENS`,
-`DISABLE_THINKING` and the retrieval settings explicitly; each experiment cell
-then sets its own solver and tool subset. The notebook also has one section per
-model (Qwen3.5 2B and 9B). Each section runs every individual solver plus the
-agent tool ablations and reports accuracy and wall-clock speed in one table,
-then stops the server it started. The final section compares the two models.
-
-### Agent tool subsets from Python
+From Python:
 
 ```python
-from quiz.data import load_examples
-from quiz.evaluate import run_evaluation
-from quiz.lm import configure
-from quiz.solvers import build_solver
+from quiz.evaluate import evaluate
 
-configure()
-examples = load_examples("data/eval/dev.jsonl", limit=20)
-
-solver = build_solver(
-    "agent",
-    tool_names=["wikipedia", "wikidata", "offline_rag"],
-    max_iters=6,
-)
-result, summary, path = run_evaluation(
-    solver,
-    examples,
-    solver_name="agent_retrieval_tools",
-    data="data/eval/dev.jsonl",
-    max_iters=6,
-    no_mlflow=True,
+summary = evaluate(
+    "data/eval/dev.jsonl",
+    output_path="quiz_runs/dev_all.jsonl",
+    limit=20,
+    variants=("baseline", "wikipedia", "calculator", "agreement"),
 )
 ```
 
-### From Python
+From the CLI:
 
-The CLI is only a thin wrapper. Import and call the same functions directly:
-
-```python
-from quiz.data import load_examples
-from quiz.evaluate import run_evaluation
-from quiz.lm import configure
-from quiz.solvers import build_solver
-
-configure()  # reads QUIZ_MODEL / QUIZ_API_BASE / QUIZ_API_KEY
-examples = load_examples("data/eval/dev.jsonl", limit=20)
-solver = build_solver("rag")
-
-result, summary, metrics_path = run_evaluation(
-    solver,
-    examples,
-    solver_name="rag",
-    data="data/eval/dev.jsonl",
-    threads=1,
-    no_mlflow=True,  # omit to log to MLflow
-)
-print(summary["accuracy"], metrics_path)
+```bash
+python -m quiz.evaluate --data data/eval/dev.jsonl --limit 20 \
+    --variants baseline,wikipedia,calculator,agreement
+python -m quiz.evaluate --data data/eval/dev.jsonl --all \
+    --variants agreement --output quiz_runs/dev_agreement.jsonl
 ```
-
-`run_evaluation` wraps `dspy.Evaluate`, writes the metrics JSON and handles MLflow.
-Use `evaluate` if you want the same run without MLflow, or build the
-`dspy.Evaluate` object yourself when you need custom behaviour. For the agent,
-pass `build_solver("agent", max_iters=6)` and
-`max_iters=6` to `run_evaluation` so the parameter is logged with the run.
 
 ## Output
 
-Every run writes one JSON file to `metrics/`:
+Each question and variant produces one JSONL row:
 
 ```json
 {
-  "summary": {
-    "solver": "rag",
-    "model": "openai/Qwen/Qwen3.5-9B",
-    "questions": 20,
-    "correct": 13,
-    "accuracy": 0.65,
-    "seconds": 84.2,
-    "seconds_per_question": 4.21,
-    "questions_per_second": 0.238,
-    "by_category": {"ancient_history": {"questions": 4, "correct": 3, "accuracy": 0.75}}
-  },
-  "rows": [
-    {
-      "id": "...",
-      "category": "ancient_history",
-      "answer": 2,
-      "prediction": 2,
-      "score": 1.0,
-      "prediction_data": {"rationale": "...", "answer": 2}
-    }
-  ]
+  "id": "question-id",
+  "question": {"id": "...", "text": "...", "options": []},
+  "variant": "agreement",
+  "prediction": 2,
+  "initial_prediction": 1,
+  "v9_prediction": 2,
+  "base_prediction": 2,
+  "base_seconds": 8.4,
+  "agreement": "agreed",
+  "status": "complete",
+  "seconds": 12.7,
+  "trace": [],
+  "category": "physics",
+  "answer": 2,
+  "correct": true,
+  "settings_sha256": "..."
 }
 ```
 
-`prediction_data` keeps the solver's reasoning and ReAct trajectory when the module
-returns them.
+The `trace` records model calls (prompt messages, raw output, generation time), planner
+decisions, retrieval results, Wikidata facts, calculator checks and agreement passes.
 
-## MLflow
+Runs are resumable. Rows are reused only when the dataset, variants, `CONFIG`, prompts,
+schemas and public-lookup fingerprint all match. Change the output filename when the
+configuration changes.
 
-MLflow logging is on by default. The store is a local SQLite database
-(`mlflow.db`) unless `MLFLOW_TRACKING_URI` is set, and the experiment is `quiz`
-unless `MLFLOW_EXPERIMENT` is set. `mlflow.dspy.autolog` records DSPy traces and
-evaluation events, while the runner logs the accuracy, wall-clock timing
-(`seconds`, `seconds_per_question`, `questions_per_second`), parameters and the
-metrics JSON as an artifact.
+## What to compare
 
-```bash
-mlflow ui --backend-store-uri sqlite:///mlflow.db
-```
-
-Use `--no-mlflow` for a run without an MLflow store.
+- **Final accuracy** is the headline number for each variant.
+- **Stage accuracy** shows whether retrieval, calculation or agreement helped.
+- **Fixed / regressed** compares agreement against the pre-agreement prediction.
+- **Agreement outcomes** show how often the rotated-option check agreed, disagreed or
+  was skipped because a calculator path decided the answer.
+- **Speed** includes retrieval, tool calls and generation. Compare
+  `seconds_per_question` at the same `LIMIT` and model.
+- **Statuses** should stay mostly `complete`; `deadline` means the 25-second budget ran
+  out, which matters for the live quiz.

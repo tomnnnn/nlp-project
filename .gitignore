@@ -17,16 +17,9 @@ data/runs/*
 data/*.log
 models/
 
-# Offline RAG corpus and indexes (rebuild with scripts/build_*.py)
-data/corpus/
-data/index/
-
 # Evaluation artifacts
-metrics/*.json
-!metrics/.gitkeep
-mlflow.db
-mlflow.db-*
-mlruns/
+quiz_runs/
+public_mmlu_arc.jsonl.gz
 
 # OS
 .DS_Store
