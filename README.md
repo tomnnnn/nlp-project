@@ -71,8 +71,16 @@ The benchmark exposes four stages plus the optional answer-key lookup:
 
 ## Evaluate
 
-Run `Quiz_Agent_Evaluation.ipynb` on the GPU host. It loads the model, evaluates the
-selected variants on the selected datasets, and reports:
+Run `Quiz_Agent_Evaluation.ipynb` on the GPU host. It loads the model in-process
+with vLLM, so no separate `vllm serve` process is needed. vLLM requires a Linux
+machine with an NVIDIA GPU; it does not run on macOS or CPU.
+
+On the first run, set `ALLOW_MODEL_DOWNLOAD = True` in section 1 so vLLM can fetch
+uncached weights. Later runs can use `False`. The notebook's `vllm_kwargs` control
+GPU memory and context length; lower `max_model_len` or
+`gpu_memory_utilization` if the model does not fit.
+
+The notebook evaluates the selected variants on the selected datasets and reports:
 
 - final accuracy and wall-clock speed per variant;
 - intermediate stage accuracy (`initial`, `wikipedia`, `calculator`, `final`);
