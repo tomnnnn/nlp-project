@@ -20,6 +20,11 @@ CONFIG = {
     "model_id": "Qwen/Qwen3.5-9B",
     "reranker_id": "cross-encoder/ms-marco-MiniLM-L6-v2",
     "cache_dir": str(Path.home() / ".cache/huggingface/hub"),
+    # Optional keyword arguments for vllm.LLM, e.g. tensor_parallel_size or
+    # gpu_memory_utilization. The defaults suit a single quiz-sized GPU.
+    "vllm_kwargs": {},
+    # Qwen needs its thinking mode disabled, exactly as in the final notebook.
+    "chat_template_kwargs": {"enable_thinking": False},
     "rerank": True,
     "reranker_device": "cpu",
     "reranker_query_tokens": 192,

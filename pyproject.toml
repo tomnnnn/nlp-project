@@ -13,8 +13,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Direct Hugging Face inference backend used by the quiz agent.
-model = ["torch", "transformers", "lmformatenforcer"]
+# vLLM inference backend and the cross-encoder reranker.
+model = ["vllm", "torch", "transformers"]
 # Benchmark and report notebook.
 eval = ["pandas", "jupyterlab"]
 # Whisper transcription for voice questions.

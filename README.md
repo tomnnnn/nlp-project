@@ -13,7 +13,7 @@ mamba activate nlp-project
 pip install -e ".[model,eval]"
 ```
 
-`.[model]` installs `torch`, `transformers` and `lmformatenforcer`. The optional
+`.[model]` installs `vllm`, `torch` and `transformers`. The optional
 `.[voice]` extra adds SciPy for Whisper transcription.
 
 The model and reranker are read from the Hugging Face cache. Set
@@ -27,17 +27,18 @@ Credentials for the quiz server go in environment variables:
 ```text
 quiz/
   config.py       shared CONFIG dictionary, solver variants and descriptions
-  llm.py          direct transformers backend with deadline-aware generation
+  llm/            vLLM generation, guided decoding and the reranker backend
   state.py        per-question deadline, trace and single-agent executor
   formatting.py   question/evidence formatting
   prompts.py      policies, JSON schemas, planner and agreement helpers
   calculator.py   restricted calculator, equation, signed-add and formula checks
   lookup.py       optional public answer-key lookup
+  client/         typed quiz API models, HTTPS client and local client
   retrieval/      Wikipedia/Wikidata API clients, BM25, reranker and retriever
   solver.py       full notebook pipeline and benchmark stages
   data.py         JSONL loading and category-balanced sampling
   evaluate.py     resumable evaluation and summaries
-  course.py       course API, text/voice runs and rehearsal catalogue
+  course.py       live text/voice runs and rehearsal catalogue
 ```
 
 `Quiz_Agent_Final.ipynb` is the original implementation kept as a reference.
@@ -46,9 +47,10 @@ implementation.
 
 ## Model and solver
 
-The backend loads `CONFIG["model_id"]` directly with `AutoModelForImageTextToText`,
-disables Qwen thinking, and constrains generation to option IDs or a JSON schema. The
-same backend loads the optional `cross-encoder/ms-marco-MiniLM-L6-v2` reranker.
+The backend loads `CONFIG["model_id"]` with vLLM and uses guided decoding to
+constrain generation to option IDs or a JSON schema. Qwen thinking is disabled in
+the chat template. The same backend loads the optional
+`cross-encoder/ms-marco-MiniLM-L6-v2` reranker with transformers.
 
 `solver.solve` runs the final notebook pipeline:
 
@@ -141,6 +143,6 @@ config.CONFIG["max_tool_calls"] = 2
 config.CONFIG["rerank"] = False
 ```
 
-Useful keys include `cache_dir`, `rerank`, `reranker_device`, `budget_seconds`,
-`max_tool_calls`, `plan_tokens`, `articles_per_search`, `chunk_words`,
-`overlap_words`, `bm25_candidates` and `passages`.
+Useful keys include `cache_dir`, `vllm_kwargs`, `rerank`, `reranker_device`,
+`budget_seconds`, `max_tool_calls`, `plan_tokens`, `articles_per_search`,
+`chunk_words`, `overlap_words`, `bm25_candidates` and `passages`.

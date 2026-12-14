@@ -3,5 +3,5 @@ numpy>=1.23
 requests>=2.31
 torch
 transformers
-lmformatenforcer
+vllm
 pandas

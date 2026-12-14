@@ -1,20 +1,26 @@
-"""Course API, live text/voice runs and rehearsal catalogue.
+"""Live course runs and rehearsal catalogue.
 
 This is the course/session half of the final notebook.  It is separate from the
 benchmark: evaluation calls :func:`quiz.solver.solve` directly, while a live game
-uses :class:`CourseAPI` and :func:`run_course`.
+uses a typed :class:`quiz.client.QuizClient` and :func:`run_course`.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import math
-import re
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from quiz import config, llm
+from quiz.client import (
+    Question,
+    QuizClient,
+    QuizClientAPI,
+    QuizError,
+)
+from quiz.client.api import BASE as COURSE_BASE
 from quiz.lookup import prepare_variant_lookup
 from quiz.solver import solve
 from quiz.state import DeadlineExpired, wait_until_ready
@@ -33,83 +39,42 @@ __all__ = [
     "transcribe_course_question",
 ]
 
-COURSE_BASE = "https://mai-nlp-course.usi.ch"
+# Backwards-compatible name for code written against the old course module.
+CourseAPI = QuizClientAPI
 
 whisper_model = None
 whisper_processor = None
 
 
-class CourseAPI:
-    def __init__(self):
-        import requests
-
-        self.session = requests.Session()
-
-    def _call(self, method: str, path: str, body: dict | None = None):
-        response = self.session.request(method, COURSE_BASE + path, json=body, timeout=5)
-        if response.status_code in (409, 410):
-            data = response.json()
-            if data.get("code") == "category_exhausted" and path == "/api/challenge/questions":
-                return None
-            if data.get("code") == "already_answered" and path.endswith("/answer"):
-                return data
-        response.raise_for_status()
-        return response.json()
-
-    def login(self, username: str, password: str) -> None:
-        self._call("POST", "/api/auth/login", {"username": username, "password": password})
-
-    def status(self) -> dict:
-        return self._call("GET", "/api/challenge/status")
-
-    def categories(self) -> list[dict]:
-        return self._call("GET", "/api/challenge/categories")["categories"]
-
-    def question(self, category: str, mode: str):
-        return self._call("POST", "/api/challenge/questions", {"category": category, "mode": mode})
-
-    def answer(self, question_id, option_id: int):
-        return self._call(
-            "POST",
-            f"/api/challenge/questions/{question_id}/answer",
-            {"optionId": int(option_id)},
-        )
-
-    def audio(self, path: str, timeout: float) -> bytes:
-        if not re.fullmatch(r"/api/challenge/questions/\d+/(?:options/\d+/)?audio", path):
-            raise ValueError(f"Unexpected course audio path: {path}")
-        response = self.session.get(COURSE_BASE + path, timeout=timeout)
-        response.raise_for_status()
-        return response.content
-
-
-def connect_course() -> CourseAPI:
+def connect_course(
+    username: str | None = None,
+    password: str | None = None,
+) -> QuizClientAPI:
     import os
     from getpass import getpass
 
-    api = CourseAPI()
-    api.login(
-        os.environ.get("MTQ_USERNAME") or input("Team username: "),
-        os.environ.get("MTQ_PASSWORD") or getpass("Team password: "),
-    )
+    username = username or os.environ.get("MTQ_USERNAME") or input("Team username: ")
+    password = password or os.environ.get("MTQ_PASSWORD") or getpass("Team password: ")
+    api = QuizClientAPI(username, password)
+    api.login()
     return api
 
 
-def course_status(api: CourseAPI) -> None:
+def course_status(api: QuizClient) -> None:
     status = api.status()
-    round_info = status.get("round") or {}
+    round_info = status.round
     print(
         "Round:",
-        round_info.get("name"),
+        round_info.name if round_info else None,
         "| open:",
-        status["open"],
+        status.is_open,
         "| Rehearsal:",
-        round_info.get("practice"),
+        round_info.practice if round_info else None,
         "| question pending:",
-        bool(status.get("pending")),
+        status.pending is not None,
     )
     for category in api.categories():
-        print(f"{category['id']}: {category['remaining']}/{category['questionCount']} remaining")
+        print(f"{category.id}: {category.remaining}/{category.question_count} remaining")
 
 
 def save_event(path: str | Path, row: dict) -> None:
@@ -226,7 +191,11 @@ def load_whisper(allow_download: bool = False) -> None:
     print("Whisper ready on CPU.", flush=True)
 
 
-def transcribe_course_question(question: dict, api: CourseAPI, deadline: float) -> dict:
+def transcribe_course_question(
+    question: Question,
+    api: QuizClient,
+    deadline: float,
+) -> dict:
     import io
     import wave
 
@@ -234,13 +203,16 @@ def transcribe_course_question(question: dict, api: CourseAPI, deadline: float) 
     import torch
     from scipy.signal import resample_poly
 
-    paths = [question["audio"], *(option["audio"] for option in question["options"])]
+    paths = [question.audio_url, *(option.audio_url for option in question.options)]
+    if not all(paths):
+        raise ValueError("A voice question is missing one or more audio URLs.")
     recordings = []
     for path in paths:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise DeadlineExpired("No time left to download the audio.")
-        with wave.open(io.BytesIO(api.audio(path, timeout=min(5.0, remaining))), "rb") as wav:
+        data = api.download_audio(path, timeout=min(5.0, remaining))
+        with wave.open(io.BytesIO(data), "rb") as wav:
             if wav.getnchannels() != 1 or wav.getsampwidth() != 2:
                 raise ValueError("Expected a mono 16-bit PCM course recording.")
             rate = wav.getframerate()
@@ -273,11 +245,11 @@ def transcribe_course_question(question: dict, api: CourseAPI, deadline: float) 
     if len(transcripts) != len(paths) or not all(transcripts):
         raise ValueError("One or more recordings had no transcript.")
     return {
-        "id": question["id"],
+        "id": question.id,
         "text": transcripts[0],
         "options": [
-            {"id": option["id"], "text": text}
-            for option, text in zip(question["options"], transcripts[1:])
+            {"id": option.id, "text": text}
+            for option, text in zip(question.options, transcripts[1:])
         ],
     }
 
@@ -311,17 +283,17 @@ def run_course(
         raise RuntimeError("Run Load Qwen before requesting course questions.")
     public_lookup = prepare_variant_lookup(variants)
     status = api.status()
-    round_info = status.get("round") or {}
+    round_info = status.round
     if (
-        not status["open"]
-        or round_info.get("id") is None
-        or (round_info.get("practice") is not True and not allow_competition)
+        not status.is_open
+        or round_info is None
+        or (round_info.practice is not True and not allow_competition)
     ):
         raise RuntimeError("Start in an open Rehearsal round, or explicitly allow Competition.")
-    if status.get("pending"):
+    if status.pending is not None:
         raise RuntimeError("Your team already has a pending question.")
 
-    categories = {category["id"]: category["remaining"] for category in api.categories()}
+    categories = {category.id: category.remaining for category in api.categories()}
     selected = tuple(categories) if category_ids is None else tuple(category_ids)
     if set(selected) - set(categories) or len(set(selected)) != len(selected):
         raise ValueError("Select distinct category IDs shown by course_status().")
@@ -344,7 +316,7 @@ def run_course(
             json.dumps(
                 {
                     "event": "run",
-                    "round": round_info,
+                    "round": round_info.to_dict(),
                     "variant": variant_label,
                     "variants": variants,
                     "mode": mode,
@@ -374,11 +346,15 @@ def run_course(
                 if delay:
                     time.sleep(delay)
                 current = api.status()
-                if not current["open"] or (current.get("round") or {}).get("id") != round_info.get("id"):
+                if (
+                    not current.is_open
+                    or current.round is None
+                    or current.round.id != round_info.id
+                ):
                     print("Round ended or changed.", flush=True)
                     stopped = True
                     break
-                if current.get("pending"):
+                if current.pending is not None:
                     print(
                         "An open question already exists. Check Team status before resuming.",
                         flush=True,
@@ -390,7 +366,22 @@ def run_course(
                     stopped = True
                     break
                 try:
-                    served = api.question(category, mode)
+                    served = api.request_question(category, mode)
+                except QuizError as error:
+                    if error.code == "category_exhausted":
+                        remaining[category] = 0
+                        continue
+                    save_event(
+                        output,
+                        {
+                            "event": "question_request_failed",
+                            "category": category,
+                            "reason": str(error),
+                        },
+                    )
+                    print("Question request failed. Check Team status before resuming.", flush=True)
+                    stopped = True
+                    break
                 except requests.RequestException as error:
                     save_event(
                         output,
@@ -403,14 +394,10 @@ def run_course(
                     print("Question request failed. Check Team status before resuming.", flush=True)
                     stopped = True
                     break
-                if served is None:
-                    remaining[category] = 0
-                    continue
 
-                received = time.monotonic()
-                deadline = received + served["remainingMs"] / 1000
-                question = served["question"]
-                question_id = question["id"]
+                deadline = served.local_deadline
+                question = served.question
+                question_id = question.id
                 remaining[category] -= 1
                 current_variant = variants[assigned[category] % len(variants)]
                 assigned[category] += 1
@@ -421,7 +408,7 @@ def run_course(
                         "id": question_id,
                         "category": category,
                         "variant": current_variant,
-                        "served": served,
+                        "served": served.to_dict(),
                     },
                 )
                 print(f"{category} | question {question_id} | {current_variant}", flush=True)
@@ -432,7 +419,7 @@ def run_course(
                     public = (
                         transcribe_course_question(question, api, deadline - 1.0)
                         if mode == "voice"
-                        else question
+                        else question.as_solver_question()
                     )
                     budget = min(
                         config.CONFIG["budget_seconds"],
@@ -459,10 +446,13 @@ def run_course(
                 if option is not None and time.monotonic() < deadline - 1.0:
                     try:
                         feedback = api.answer(question_id, option)
-                        if feedback.get("code") == "already_answered":
+                        outcome, points = feedback.outcome, feedback.points
+                    except QuizError as error:
+                        if error.code == "already_answered":
                             outcome, points = "already_answered", 0
                         else:
-                            outcome, points = feedback["outcome"], feedback["points"]
+                            outcome, stopped = "submission_unknown", True
+                            reason = str(error)
                     except requests.RequestException as error:
                         outcome, stopped = "submission_unknown", True
                         reason = str(error)
@@ -474,7 +464,7 @@ def run_course(
                         "category": category,
                         "outcome": outcome,
                         "points": points,
-                        "server": feedback,
+                        "server": feedback.to_dict() if feedback is not None else None,
                         "reason": reason,
                         "variant": current_variant,
                     },
@@ -485,7 +475,7 @@ def run_course(
                 if outcome == "skipped":
                     time.sleep(max(0.0, deadline - time.monotonic()))
     finally:
-        if round_info.get("practice") is True:
+        if round_info.practice is True:
             build_rehearsal_catalog(output.parent)
     return summarize_course(output)
 
