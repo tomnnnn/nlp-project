@@ -14,6 +14,8 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from tqdm.auto import tqdm
+
 from quiz import config, prompts
 from quiz.data import load_questions, stratified_sample, validate_questions
 from quiz.lookup import prepare_variant_lookup
@@ -113,31 +115,45 @@ def evaluate(
             "Existing log has another dataset, configuration or selection. Use a new filename."
         )
 
+    tasks = []
     for index, question in enumerate(selected):
         shift = index % len(variants)
         for variant in variants[shift:] + variants[:shift]:
-            if (question["id"], variant) in done:
-                continue
-            # A previous timed worker must finish before the next clock starts.
-            from quiz.state import wait_until_ready
+            if (question["id"], variant) not in done:
+                tasks.append((question, variant))
 
-            wait_until_ready()
-            result = solve(question, variant=variant)
-            row = {
-                **result,
-                "category": question.get("category", question.get("kind", "all")),
-                "answer": question["answer"],
-                "correct": result["prediction"] == question["answer"],
-                "settings_sha256": signature,
-            }
-            save_event(output, row)
-            done[question["id"], variant] = row
-            print(
-                f"{len(done)}/{len(selected) * len(variants)} | {question['id']} | "
-                f"{variant} | {row['status']} | correct={row['correct']} | "
-                f"{row['seconds']:.2f}s",
-                flush=True,
-            )
+    progress = tqdm(
+        tasks,
+        desc=f"{name} [{'-'.join(variants)}]",
+        unit="question",
+        dynamic_ncols=True,
+    )
+    for question, variant in progress:
+        # A previous timed worker must finish before the next clock starts.
+        from quiz.state import wait_until_ready
+
+        wait_until_ready()
+        result = solve(question, variant=variant)
+        row = {
+            **result,
+            "category": question.get("category", question.get("kind", "all")),
+            "answer": question["answer"],
+            "correct": result["prediction"] == question["answer"],
+            "settings_sha256": signature,
+        }
+        save_event(output, row)
+        done[question["id"], variant] = row
+        progress.set_postfix(
+            variant=variant,
+            status=row["status"],
+            correct=row["correct"],
+            seconds=f"{row['seconds']:.1f}s",
+        )
+        progress.write(
+            f"{len(done)}/{len(selected) * len(variants)} | {question['id']} | "
+            f"{variant} | {row['status']} | correct={row['correct']} | "
+            f"{row['seconds']:.2f}s"
+        )
 
     summary = {}
     for variant in variants:
