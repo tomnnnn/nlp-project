@@ -57,6 +57,33 @@ class ModelBackend:
             raise RuntimeError("Load the vLLM model on the GPU VM, not on the local CPU.")
         torch.manual_seed(self.config["seed"])
 
+        # Load the small reranker first. It fails quickly when it is not cached,
+        # instead of after spending minutes loading the vLLM engine.
+        if self.config["rerank"] and self.reranker_model is None:
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+            try:
+                self.reranker_tokenizer = AutoTokenizer.from_pretrained(
+                    self.config["reranker_id"],
+                    cache_dir=self.config["cache_dir"],
+                    local_files_only=not allow_download,
+                )
+                self.reranker_model = (
+                    AutoModelForSequenceClassification.from_pretrained(
+                        self.config["reranker_id"],
+                        cache_dir=self.config["cache_dir"],
+                        local_files_only=not allow_download,
+                    )
+                    .to(self.config["reranker_device"])
+                    .eval()
+                )
+            except OSError as error:
+                raise RuntimeError(
+                    f"Could not load the reranker {self.config['reranker_id']}. "
+                    "Set ALLOW_MODEL_DOWNLOAD=True for the first run, pre-download "
+                    "it into the Hugging Face cache, or set config.CONFIG['rerank']=False."
+                ) from error
+
         if self.llm is None:
             engine_kwargs = dict(self.config.get("vllm_kwargs") or {})
             self.llm = VLLM(
@@ -85,24 +112,6 @@ class ModelBackend:
         elif self.llm.model_name != self.config["model_id"]:
             raise RuntimeError("A different model is loaded. Use a fresh kernel to change models.")
         print(f"vLLM ready after {time.monotonic() - started:.1f}s", flush=True)
-
-        if self.config["rerank"] and self.reranker_model is None:
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-            self.reranker_tokenizer = AutoTokenizer.from_pretrained(
-                self.config["reranker_id"],
-                cache_dir=self.config["cache_dir"],
-                local_files_only=not allow_download,
-            )
-            self.reranker_model = (
-                AutoModelForSequenceClassification.from_pretrained(
-                    self.config["reranker_id"],
-                    cache_dir=self.config["cache_dir"],
-                    local_files_only=not allow_download,
-                )
-                .to(self.config["reranker_device"])
-                .eval()
-            )
 
         self._loaded = True
         print(
