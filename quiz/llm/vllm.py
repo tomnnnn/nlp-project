@@ -6,7 +6,7 @@ require a GPU or even the ``vllm`` package to be installed.
 
 The quiz solver needs two kinds of constrained output: one of a small set of
 option IDs, and a JSON object matching a schema. Both are enforced by vLLM's
-guided decoding, so invalid answers never reach the parser.
+structured-output API, so invalid answers never reach the parser.
 """
 from __future__ import annotations
 
@@ -91,15 +91,32 @@ class VLLM(LLM):
         )
 
     @staticmethod
-    def _guided_decoding(choices=None, schema=None):
-        """Build the vLLM guided-decoding constraints."""
-        from vllm.sampling_params import GuidedDecodingParams
+    def _constraint_params(choices=None, schema=None) -> dict[str, Any]:
+        """Build the vLLM structured-output arguments.
 
+        vLLM 0.12 removed ``GuidedDecodingParams`` and renamed
+        ``guided_decoding`` to ``structured_outputs``. Older releases still use
+        the guided-decoding names, so select whichever API this install has.
+        """
+        if choices is None and schema is None:
+            return {}
+
+        from vllm import sampling_params as sampling
+
+        def build(name: str):
+            cls = getattr(sampling, name)
+            if choices is not None:
+                return cls(choice=[str(choice) for choice in choices])
+            return cls(json=schema)
+
+        if hasattr(sampling, "StructuredOutputsParams"):
+            return {"structured_outputs": build("StructuredOutputsParams")}
+        if hasattr(sampling, "GuidedDecodingParams"):
+            return {"guided_decoding": build("GuidedDecodingParams")}
+        # Very old vLLM releases accepted flat guided_* fields.
         if choices is not None:
-            return GuidedDecodingParams(choice=[str(choice) for choice in choices])
-        if schema is not None:
-            return GuidedDecodingParams(json=schema)
-        return None
+            return {"guided_choice": [str(choice) for choice in choices]}
+        return {"guided_json": schema}
 
     def _sampling_params(
         self,
@@ -116,16 +133,14 @@ class VLLM(LLM):
             "max_tokens": self.max_tokens if max_tokens is None else max_tokens,
             **kwargs,
         }
-        guided = self._guided_decoding(choices=choices, schema=schema)
-        if guided is not None:
-            params["guided_decoding"] = guided
-            if choices is not None:
-                # A guided choice ends as soon as the choice is complete. Keep
-                # the limit just large enough for the longest option.
-                params["max_tokens"] = max(
-                    len(self.tokenizer.encode(str(choice), add_special_tokens=False))
-                    for choice in choices
-                )
+        params.update(self._constraint_params(choices=choices, schema=schema))
+        if choices is not None:
+            # A constrained choice ends as soon as the choice is complete. Keep
+            # the limit just large enough for the longest option.
+            params["max_tokens"] = max(
+                len(self.tokenizer.encode(str(choice), add_special_tokens=False))
+                for choice in choices
+            )
         return SamplingParams(**params)
 
     def generate(

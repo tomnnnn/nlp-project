@@ -27,7 +27,7 @@ Credentials for the quiz server go in environment variables:
 ```text
 quiz/
   config.py       shared CONFIG dictionary, solver variants and descriptions
-  llm/            vLLM generation, guided decoding and the reranker backend
+  llm/            vLLM generation, structured outputs and the reranker backend
   state.py        per-question deadline, trace and single-agent executor
   formatting.py   question/evidence formatting
   prompts.py      policies, JSON schemas, planner and agreement helpers
@@ -47,9 +47,9 @@ implementation.
 
 ## Model and solver
 
-The backend loads `CONFIG["model_id"]` with vLLM and uses guided decoding to
-constrain generation to option IDs or a JSON schema. Qwen thinking is disabled in
-the chat template. The same backend loads the optional
+The backend loads `CONFIG["model_id"]` with vLLM and uses structured outputs
+(guided decoding) to constrain generation to option IDs or a JSON schema. Qwen
+thinking is disabled in the chat template. The same backend loads the optional
 `cross-encoder/ms-marco-MiniLM-L6-v2` reranker with transformers.
 
 `solver.solve` runs the final notebook pipeline:
