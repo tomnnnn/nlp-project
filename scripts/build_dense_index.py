@@ -16,10 +16,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))  # so `import quiz` works when run as a script
+sys.path.insert(0, str(ROOT / "src"))
 
-from quiz.rag.offline import DenseRetriever  # noqa: E402
-from quiz.rag.offline.dense import DEFAULT_MODEL  # noqa: E402
+from rag import DEFAULT_MODEL, DenseRetriever  # noqa: E402
 
 CORPUS = ROOT / "data" / "corpus" / "simplewiki.jsonl"
 INDEX = ROOT / "data" / "index" / "dense_simplewiki"

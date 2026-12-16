@@ -16,10 +16,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))  # so `import quiz` works when run as a script
+sys.path.insert(0, str(ROOT / "src"))
 
-from quiz.rag.offline import (chunk_documents, default_chunker, load_chunks,  # noqa: E402
-                              load_simple_wikipedia, save_chunks)
+from rag import (chunk_documents, default_chunker, load_chunks,  # noqa: E402
+                 load_simple_wikipedia, save_chunks)
 
 OUT = ROOT / "data" / "corpus" / "simplewiki.jsonl"
 

@@ -20,9 +20,6 @@ rerank = ["torch", "transformers"]
 vllm = ["vllm"]
 voice = ["numpy", "librosa", "scipy", "torch", "transformers"]
 
-[project.scripts]
-quiz-evaluate = "quiz.evaluate:main"
-
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["quiz*"]
+where = ["src"]
+include = ["rag*"]

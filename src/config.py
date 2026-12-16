@@ -1,0 +1,26 @@
+from pathlib import Path
+
+CONFIG = {
+    "workflow_version": "qwen9b_competition_v1",
+    "final_reserve_seconds": 2.0,
+    "model_id": "Qwen/Qwen3.5-9B",
+    "reranker_id": "cross-encoder/ms-marco-MiniLM-L6-v2",
+    "cache_dir": str(Path.home() / ".cache/huggingface/hub"),
+    "rerank": True,
+    "reranker_device": "cpu",
+    "reranker_query_tokens": 192,
+    "budget_seconds": 25.0,
+    "max_tool_calls": 2,
+    "plan_tokens": 128,
+    "max_input_tokens": 35000,
+    "articles_per_search": 3,
+    "http_timeout": 3.0,
+    "chunk_words": 200,
+    "overlap_words": 40,
+    "bm25_candidates": 16,
+    "passages": 3,
+    "seed": 42,
+    "calculator_nearest_relative": 0.02,
+    "offline_passages": 5,
+    "offline_max_chars": 600,
+}
