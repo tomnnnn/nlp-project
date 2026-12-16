@@ -48,14 +48,14 @@ MODEL_IDS = {
 }
 DATA_PATH = Path("data/eval/test.jsonl")
 LIMIT = None
-OFFLINE_INDEX_PATH = Path("data/index/bm25_simplewiki")
+BM25_INDEX_PATH = Path("data/index/bm25_simplewiki")
+DENSE_INDEX_PATH = Path("data/index/dense_simplewiki")
 OUTPUT_DIR = Path("data/eval_runs/quiz_agent_evaluation")
 BUDGET_SECONDS = CONFIG["budget_seconds"]
 RESUME = True
 ALLOW_MODEL_DOWNLOAD = False
 
 # %%
-offline_retriever = load_offline_retriever(OFFLINE_INDEX_PATH)
 questions = load_questions(DATA_PATH, limit=LIMIT)
 print(f"Evaluating {len(questions)} questions from {DATA_PATH}")
 
@@ -147,28 +147,79 @@ wikipedia_live_records = evaluate_solver(
 display(solver_summary_table(wikipedia_live_records))
 
 # %% [markdown]
-# ## Wikipedia offline only
+# ## Wikipedia offline: BM25 only
 
 # %%
-wikipedia_offline = Solver(
-    key="wikipedia_offline",
-    label="Wikipedia offline only",
+bm25_retriever = load_offline_retriever("bm25", BM25_INDEX_PATH, DENSE_INDEX_PATH)
+wikipedia_offline_bm25 = Solver(
+    key="wikipedia_offline_bm25",
+    label="Wikipedia offline (BM25 only)",
     solve=partial(
         solve,
         budget_seconds=BUDGET_SECONDS,
         tools=("wikipedia",),
-        offline_retriever=offline_retriever,
+        offline_retriever=bm25_retriever,
     ),
 )
-wikipedia_offline_records = evaluate_solver(
-    wikipedia_offline,
+wikipedia_offline_bm25_records = evaluate_solver(
+    wikipedia_offline_bm25,
     MODEL_IDS,
     questions,
     output_dir=OUTPUT_DIR,
     allow_download=ALLOW_MODEL_DOWNLOAD,
     resume=RESUME,
 )
-display(solver_summary_table(wikipedia_offline_records))
+display(solver_summary_table(wikipedia_offline_bm25_records))
+
+# %% [markdown]
+# ## Wikipedia offline: dense only
+
+# %%
+dense_retriever = load_offline_retriever("dense", BM25_INDEX_PATH, DENSE_INDEX_PATH)
+wikipedia_offline_dense = Solver(
+    key="wikipedia_offline_dense",
+    label="Wikipedia offline (dense only)",
+    solve=partial(
+        solve,
+        budget_seconds=BUDGET_SECONDS,
+        tools=("wikipedia",),
+        offline_retriever=dense_retriever,
+    ),
+)
+wikipedia_offline_dense_records = evaluate_solver(
+    wikipedia_offline_dense,
+    MODEL_IDS,
+    questions,
+    output_dir=OUTPUT_DIR,
+    allow_download=ALLOW_MODEL_DOWNLOAD,
+    resume=RESUME,
+)
+display(solver_summary_table(wikipedia_offline_dense_records))
+
+# %% [markdown]
+# ## Wikipedia offline: hybrid (BM25 + dense)
+
+# %%
+hybrid_retriever = load_offline_retriever("hybrid", BM25_INDEX_PATH, DENSE_INDEX_PATH)
+wikipedia_offline_hybrid = Solver(
+    key="wikipedia_offline_hybrid",
+    label="Wikipedia offline (hybrid)",
+    solve=partial(
+        solve,
+        budget_seconds=BUDGET_SECONDS,
+        tools=("wikipedia",),
+        offline_retriever=hybrid_retriever,
+    ),
+)
+wikipedia_offline_hybrid_records = evaluate_solver(
+    wikipedia_offline_hybrid,
+    MODEL_IDS,
+    questions,
+    output_dir=OUTPUT_DIR,
+    allow_download=ALLOW_MODEL_DOWNLOAD,
+    resume=RESUME,
+)
+display(solver_summary_table(wikipedia_offline_hybrid_records))
 
 # %% [markdown]
 # ## Calculator only
@@ -219,7 +270,9 @@ display(solver_summary_table(agent_records))
 records = [
     *baseline_records,
     *wikipedia_live_records,
-    *wikipedia_offline_records,
+    *wikipedia_offline_bm25_records,
+    *wikipedia_offline_dense_records,
+    *wikipedia_offline_hybrid_records,
     *calculator_records,
     *agent_records,
 ]

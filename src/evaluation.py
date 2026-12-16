@@ -13,19 +13,37 @@ from models import is_loaded, load_models, unload_models
 from prompts import ANSWER_POLICY, answer_only
 from state import DeadlineExpired, QuestionState
 
-VARIANTS = ("baseline", "wikipedia_live", "wikipedia_offline", "calculator", "agent")
-SINGLE_TOOLS = ("wikipedia_live", "wikipedia_offline", "calculator")
+VARIANTS = (
+    "baseline",
+    "wikipedia_live",
+    "wikipedia_offline_bm25",
+    "wikipedia_offline_dense",
+    "wikipedia_offline_hybrid",
+    "calculator",
+    "agent",
+)
+SINGLE_TOOLS = (
+    "wikipedia_live",
+    "wikipedia_offline_bm25",
+    "wikipedia_offline_dense",
+    "wikipedia_offline_hybrid",
+    "calculator",
+)
 VARIANT_LABELS = {
     "baseline": "Baseline",
     "wikipedia_live": "Wikipedia live only",
-    "wikipedia_offline": "Wikipedia offline only",
+    "wikipedia_offline_bm25": "Wikipedia offline (BM25 only)",
+    "wikipedia_offline_dense": "Wikipedia offline (dense only)",
+    "wikipedia_offline_hybrid": "Wikipedia offline (hybrid)",
     "calculator": "Calculator only",
     "agent": "Agent (Wiki live + Calculator)",
 }
 SHORT_LABELS = {
     "baseline": "Baseline",
     "wikipedia_live": "Wiki live",
-    "wikipedia_offline": "Wiki offline",
+    "wikipedia_offline_bm25": "Offline BM25",
+    "wikipedia_offline_dense": "Offline dense",
+    "wikipedia_offline_hybrid": "Offline hybrid",
     "calculator": "Calculator",
     "agent": "Agent",
 }
@@ -58,17 +76,11 @@ def load_questions(path, limit=None):
     return selected
 
 
-def load_offline_retriever(index_path):
-    """Load the BM25 offline index from index_path."""
-    path = Path(index_path)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Offline BM25 index not found at {path}. "
-            "Run `python scripts/build_corpus.py` and `python scripts/build_index.py` first."
-        )
-    from rag import BM25Retriever
+def load_offline_retriever(method, bm25_index, dense_index):
+    """Load the offline BM25, dense, or hybrid retriever."""
+    from rag import load_retriever
 
-    return BM25Retriever.load(path)
+    return load_retriever(method, bm25_index=bm25_index, dense_index=dense_index)
 
 
 def solve_baseline(question, budget_seconds=None):
